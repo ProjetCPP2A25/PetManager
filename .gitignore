@@ -2,3 +2,4 @@ build/
 qtcreator/
 *.pro.user*/
 .qtcreator/
+*.ini
