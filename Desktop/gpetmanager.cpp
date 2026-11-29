@@ -10,6 +10,7 @@
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QTableView>
+#include <QAbstractItemView>
 #include <QTableWidget>
 #include <QSqlQueryModel>
 #include <QItemSelectionModel>
@@ -3779,6 +3780,15 @@ void GPetManager::on_btnFermerStatsCommande_clicked()
     ui->frameStatsCommande->setVisible(false);
 }
 
+/* Bouton « Fermer » du cadre des détails : on referme le cadre et on oublie la
+ * commande affichée. Le cadre ne réapparaît qu'au clic suivant sur une ligne
+ * du tableau (voir afficherDetailsCommande). */
+void GPetManager::on_btnFermerDetailsCommande_clicked()
+{
+    viderDetailsCommande();
+    ui->tableCommande->clearSelection();
+}
+
 void GPetManager::afficherStatistiquesCommandes()
 {
     if (!m_camembertCommande || !m_histoCommande)
@@ -4244,3 +4254,239 @@ void GPetManager::exporterStatistiquesCommandes()
 // === MODULE EMPLOYES =================================================
 // =====================================================================
 // 💡 Étudiant(e) responsable du module Employés écrit ici
+
+/* ==================================================================
+ *  MÉTIER AVANCÉ : PRÉDICTION — la vue
+ *
+ *  Rien n'est calculé ici et aucune requête n'est écrite ici. La
+ *  fenêtre sélectionne une commande, demande à la classe Commande ce
+ *  qu'elle prédit, et affiche la réponse.
+ * ================================================================== */
+
+/* Petit utilitaire d'affichage : remplit un QTableWidget à partir de lignes
+ * déjà mises en forme. Il ne connaît ni la base ni les règles métier. */
+static void remplirTableauCommande(QTableWidget *table, const QStringList &entetes,
+                                   const QVector<QStringList> &lignes)
+{
+    table->clear();
+    table->setColumnCount(entetes.size());
+    table->setHorizontalHeaderLabels(entetes);
+    table->setRowCount(lignes.size());
+    for (int i = 0; i < lignes.size(); ++i) {
+        const QStringList &ligne = lignes[i];
+        for (int j = 0; j < entetes.size(); ++j) {
+            QTableWidgetItem *cellule = new QTableWidgetItem(j < ligne.size() ? ligne[j] : QString());
+            if (j > 0)
+                cellule->setTextAlignment(Qt::AlignCenter);
+            table->setItem(i, j, cellule);
+        }
+    }
+    table->resizeColumnsToContents();
+    table->horizontalHeader()->setStretchLastSection(true);
+}
+
+void GPetManager::on_btnPredictionCommande_clicked()
+{
+    fermerFormulaireCommande();
+    ui->frameStatsCommande->setVisible(false);     // un seul panneau à la fois
+    afficherPredictionCommande();
+    ui->framePredictionCommande->setVisible(true);
+}
+
+void GPetManager::on_btnFermerPredictionCommande_clicked()
+{
+    ui->framePredictionCommande->setVisible(false);
+}
+
+void GPetManager::on_btnActualiserPredictionCommande_clicked()
+{
+    afficherPredictionCommande();
+}
+
+void GPetManager::afficherPredictionCommande()
+{
+    const int idFournisseur = m_details.getIdFournisseur();
+
+    if (idFournisseur <= 0) {
+        ui->lblPredictionIntroCommande->setText(
+            QString::fromUtf8("Cliquez sur une commande dans le tableau, puis sur "
+                              "<b>Actualiser</b> : je prédirai la quantité à commander "
+                              "chez ce fournisseur aujourd'hui."));
+        ui->lblPredictionQuantiteCommande->clear();
+        ui->lblPredictionDelaiCommande->clear();
+        ui->lblPredictionRisqueCommande->clear();
+        ui->lblPredictionVoisinsCommande->clear();
+        ui->lblPredictionErreurCommande->clear();
+        ui->tableVoisinsCommande->setRowCount(0);
+        return;
+    }
+
+    const QDate aujourdhui = QDate::currentDate();
+    const QLocale francais(QLocale::French);
+
+    /* Ce que l'on connait AVANT de commander : le fournisseur, la date, et
+     * le delai souhaite s'il est lisible sur la commande selectionnee.
+     * La quantite, elle, est justement ce que le modele doit trouver. */
+    const QDate dc = m_details.getDateCommande();
+    const QDate dl = m_details.getDateLivraison();
+    const int delaiSouhaite = (dc.isValid() && dl.isValid()) ? int(dc.daysTo(dl)) : -1;
+    const int quantiteReelle = m_details.getQuantite();
+
+    const QVariantMap p = Commande::predire(idFournisseur, quantiteReelle,
+                                            delaiSouhaite, aujourdhui);
+
+    ui->lblPredictionIntroCommande->setText(
+        QString::fromUtf8("Pour un réapprovisionnement chez <b>%1</b> aujourd'hui%2 :")
+            .arg(m_details.getNomFournisseur().isEmpty()
+                     ? QString::fromUtf8("ce fournisseur") : m_details.getNomFournisseur(),
+                 delaiSouhaite >= 0
+                     ? QString::fromUtf8(", avec un délai de %1 jours").arg(delaiSouhaite)
+                     : QString()));
+
+    /* ---- La quantite : c'est la prediction principale, celle des k plus
+     * proches voisins. Arrondie a l'unite : on ne commande pas 22,5 boites. ---- */
+    const double quantite = p.value("quantite").toDouble();
+    if (quantite >= 0.0) {
+        const int arrondie = int(quantite + 0.5);
+        QString texte = QString::fromUtf8("Quantité estimée : <b>%1 unité(s)</b>")
+                            .arg(arrondie);
+        // Comparaison avec la commande selectionnee : le modele se juge a l'oeil
+        if (quantiteReelle > 0) {
+            const double ecart = 100.0 * qAbs(double(arrondie) - quantiteReelle) / quantiteReelle;
+            texte += QString::fromUtf8("  <span style=\"color:#6B7280\">(la commande "
+                                       "sélectionnée en demandait %1, soit %2 % d'écart)</span>")
+                         .arg(quantiteReelle)
+                         .arg(QString::number(ecart, 'f', 0));
+        }
+        ui->lblPredictionQuantiteCommande->setText(texte);
+    } else {
+        ui->lblPredictionQuantiteCommande->setText(
+            QString::fromUtf8("Quantité : <span style=\"color:#B91C1C\">indisponible</span>"));
+    }
+
+    const double delai = p.value("delai").toDouble();
+    if (delai >= 0.0)
+        ui->lblPredictionDelaiCommande->setText(
+            QString::fromUtf8("Délai habituel : <b>%1 jours</b>")
+                .arg(QString::number(delai, 'f', 0)));
+    else
+        ui->lblPredictionDelaiCommande->setText(
+            QString::fromUtf8("Délai : <span style=\"color:#B91C1C\">indisponible</span>"));
+
+    // Le risque vient de l'autre algorithme : la regression logistique
+    const int quantitePourRisque = (quantite >= 0.0) ? int(quantite + 0.5)
+                                                     : qMax(1, quantiteReelle);
+    const double risque = c.risqueAnnulation(idFournisseur, quantitePourRisque,
+                                             delai >= 0.0 ? int(delai) : 7, aujourdhui);
+    if (risque < 0.0) {
+        ui->lblPredictionRisqueCommande->setText(
+            QString::fromUtf8("Risque : <span style=\"color:#B91C1C\">indisponible</span>"));
+    } else {
+        const QString couleur = risque < 20.0 ? "#1F6F6B" : (risque < 40.0 ? "#D97706" : "#B91C1C");
+        ui->lblPredictionRisqueCommande->setText(
+            QString::fromUtf8("Risque d'annulation : <b style=\"color:%1\">%2 %</b>")
+                .arg(couleur, QString::number(risque, 'f', 0)));
+    }
+
+    /* ---- Les voisins, pour que le chiffre puisse etre justifie. On affiche
+     * la distance : c'est elle qui explique pourquoi ces commandes-la ont
+     * ete retenues, et pourquoi la premiere pese plus que la derniere. ---- */
+    const QVector<QVariantMap> voisins =
+        Commande::voisinsPourQuantite(idFournisseur, delaiSouhaite, aujourdhui, 5);
+    QVector<QStringList> lignes;
+    for (const QVariantMap &v : voisins) {
+        const double d = v.value("delai").toDouble();
+        lignes.append(QStringList()
+                      << Commande::formaterId(v.value("id").toInt())
+                      << v.value("fournisseur").toString()
+                      << QString::number(v.value("quantite").toInt())
+                      << (d >= 0.0 ? QString::number(int(d)) + " j" : QString::fromUtf8("—"))
+                      << francais.toString(v.value("distance").toDouble(), 'f', 2));
+    }
+    remplirTableauCommande(ui->tableVoisinsCommande,
+                           QStringList() << "ID" << "Fournisseur" << QString::fromUtf8("Qté")
+                                         << QString::fromUtf8("Délai") << "Distance",
+                           lignes);
+
+    QStringList manques;
+    if (quantite < 0.0)
+        manques << QString::fromUtf8("la <b>quantité</b> (il faut 3 commandes voisines dont "
+                                     "la quantité est renseignée, j'en trouve %1)")
+                       .arg(p.value("voisinsQuantite").toInt());
+    if (delai < 0.0)
+        manques << QString::fromUtf8("le <b>délai</b> (il faut 3 commandes voisines ayant "
+                                     "une date de livraison, j'en trouve %1)")
+                       .arg(p.value("voisinsDelai").toInt());
+
+    QString explication = voisins.isEmpty()
+        ? QString::fromUtf8("Aucune commande comparable dans la base : il n'y a rien sur "
+                            "quoi fonder une prédiction.")
+        : QString::fromUtf8("Calculé par les <b>k plus proches voisins</b> (k = 5) : voici "
+                            "les %1 commandes les plus ressemblantes, classées par distance. "
+                            "La quantité n'entre pas dans cette distance, puisque c'est elle "
+                            "que l'on cherche.").arg(voisins.size());
+    if (!manques.isEmpty())
+        explication += QString::fromUtf8("<br><br>Je ne peux pas prédire %1.")
+                           .arg(manques.join(QString::fromUtf8(" ni ")));
+    ui->lblPredictionVoisinsCommande->setText(explication);
+
+    const double erreur = Commande::erreurPredictionQuantite();
+    ui->lblPredictionErreurCommande->setText(
+        erreur >= 0.0
+            ? QString::fromUtf8("Éprouvé sur l'historique en retirant chaque commande à tour "
+                                "de rôle : le modèle se trompe de <b>%1 %</b> en moyenne sur "
+                                "la quantité.").arg(QString::number(erreur, 'f', 0))
+            : QString::fromUtf8("Pas assez de commandes pour mesurer l'erreur du modèle."));
+}
+
+/* ------------------------------------------------------------------
+ *  Indicateur de risque : il suit la saisie du formulaire d'ajout.
+ *  Changer de fournisseur, de quantité ou de date le met à jour.
+ * ------------------------------------------------------------------ */
+void GPetManager::majRisqueCommande()
+{
+    if (!ui->frameFormCommande->isVisible())
+        return;                       // inutile de calculer tant que le formulaire est fermé
+
+    const QDate dateCmd = ui->dateCmdCommande->date();
+    const QDate dateLiv = ui->dateLivCommande->date();
+    const int delai = (dateCmd.isValid() && dateLiv.isValid() && dateLiv >= dateCmd)
+                          ? dateCmd.daysTo(dateLiv) : 7;
+
+    const double risque = c.risqueAnnulation(ui->txtFournisseurCommande->text(),
+                                             ui->txtQuantiteCommande->text().toInt(),
+                                             delai, dateCmd);
+    if (risque < 0.0) {
+        ui->lblRisqueTexteCommande->setText(
+            QString::fromUtf8("Fournisseur inconnu ou historique trop court "
+                              "(20 commandes minimum)."));
+        return;
+    }
+    const QString couleur = risque < 20.0 ? "#1F6F6B" : (risque < 40.0 ? "#D97706" : "#B91C1C");
+    const QString niveau = risque < 20.0 ? QString::fromUtf8("faible")
+                                         : (risque < 40.0 ? QString::fromUtf8("à surveiller")
+                                                          : QString::fromUtf8("élevé"));
+    QString texte =
+        QString::fromUtf8("<span style=\"color:%1; font-size:15px; font-weight:bold\">%2 %</span>"
+                          " &#8212; risque %3 (régression logistique).")
+            .arg(couleur, QString::number(risque, 'f', 0), niveau);
+
+    /* Aide à la décision : le k plus proches voisins propose une quantité à
+     * partir des commandes comparables. Suggestion, jamais imposée — la
+     * saisie de l'utilisateur n'est pas modifiée. */
+    const QVariantMap p = Commande::predire(ui->txtFournisseurCommande->text(),
+                                            0, int(delai), dateCmd);
+    const double suggeree = p.value("quantite").toDouble();
+    if (suggeree >= 0.0) {
+        const int arrondie = int(suggeree + 0.5);
+        texte += QString::fromUtf8("<br>Quantité suggérée pour ce fournisseur : "
+                                   "<b>%1 unité(s)</b> (k plus proches voisins).")
+                     .arg(arrondie);
+    }
+    ui->lblRisqueTexteCommande->setText(texte);
+}
+
+void GPetManager::on_txtFournisseurCommande_textChanged(const QString &) { majRisqueCommande(); }
+void GPetManager::on_txtQuantiteCommande_textChanged(const QString &) { majRisqueCommande(); }
+void GPetManager::on_dateCmdCommande_dateChanged(const QDate &) { majRisqueCommande(); }
+void GPetManager::on_dateLivCommande_dateChanged(const QDate &) { majRisqueCommande(); }

@@ -142,7 +142,18 @@ private slots:
     void on_btnAnnulerCommande_clicked();        // ferme le formulaire
     void on_btnExporterCommande_clicked();       // export PDF des détails
     void on_btnStatsCommande_clicked();          // ouvre le panneau des statistiques
-    void on_btnFermerStatsCommande_clicked();    // ferme le panneau des statistiques
+    void on_btnFermerStatsCommande_clicked();
+    void on_btnFermerDetailsCommande_clicked();
+
+    // ---- MÉTIER AVANCÉ : prédiction (k plus proches voisins + régression logistique) ----
+    void on_btnPredictionCommande_clicked();
+    void on_btnFermerPredictionCommande_clicked();
+    void on_btnActualiserPredictionCommande_clicked();
+    // L'indicateur de risque suit la saisie du formulaire
+    void on_txtFournisseurCommande_textChanged(const QString &texte);
+    void on_txtQuantiteCommande_textChanged(const QString &texte);
+    void on_dateCmdCommande_dateChanged(const QDate &date);
+    void on_dateLivCommande_dateChanged(const QDate &date);    // ferme le panneau des statistiques
     void on_btnExporterStatsCommande_clicked();  // export PDF des statistiques (figures comprises)
     void on_tableCommande_clicked(const QModelIndex &index);   // Read : détails de la commande cliquée
     void on_txtRechercheCommande_textChanged(const QString &texte);        // métier : recherche par ID
@@ -373,6 +384,9 @@ private:
     // =====================================================================
     // 💡 Module Commandes
     enum class ModeFormulaire { Ajout, Modification };
+
+    void afficherPredictionCommande();   // métier avancé : remplit le panneau de prédiction
+    void majRisqueCommande();            // risque mis à jour pendant la saisie
 
     Commande c;                      // instance du modèle : c.ajouter(), c.afficher(), c.modifier(), c.supprimer(id)
     Commande m_details;              // commande affichée dans « Détails d'une commande »

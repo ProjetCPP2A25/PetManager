@@ -6,6 +6,9 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
+#include <QtMath>
+
+#include <algorithm>
 
 /* ##################################################################
  *  PARTIE 1 : MODÈLE (classe purement C++ : entité COMMANDE)
@@ -473,6 +476,489 @@ bool Commande::charger(int idCommande)
  *  Tout est dessiné à la main avec QPainter : aucune bibliothèque
  *  externe n'est nécessaire.
  * ################################################################## */
+
+
+/* ##################################################################
+ *  PARTIE 2 : MÉTIER AVANCÉ — PRÉDICTION
+ *
+ *  Deux algorithmes, pour deux questions de nature différente :
+ *    - le montant et le délai sont des valeurs à estimer
+ *      -> k plus proches voisins ;
+ *    - l'annulation est un événement à classer
+ *      -> régression logistique.
+ *
+ *  Tout est ici, dans la classe Commande. La fenêtre n'exécute aucune
+ *  requête et ne fait aucun calcul : elle appelle, puis elle affiche.
+ * ################################################################## */
+
+/* ------------------------------------------------------------------
+ *  Outils communs
+ * ------------------------------------------------------------------ */
+QDate Commande::debutPeriode(int nbMois)
+{
+    const QDate aujourdhui = QDate::currentDate();
+    const QDate d = aujourdhui.addMonths(-(qMax(1, nbMois) - 1));
+    return QDate(d.year(), d.month(), 1);        // premier jour du mois le plus ancien
+}
+
+/* Une seule requête préparée ramène l'historique ; tous les indicateurs en
+ * découlent. Les regroupements sont ensuite faits en C++ : cela évite de
+ * dépendre du paramétrage de langue d'Oracle (TO_CHAR(date, 'MONTH')) et
+ * cela évite surtout de multiplier les allers-retours vers la base. */
+QVector<QVariantMap> Commande::historique(int nbMois)
+{
+    QVector<QVariantMap> lignes;
+
+    QSqlQuery q;
+    q.prepare("SELECT c.IDCOMMANDE, NVL(c.IDFOURNISSEUR, 0), NVL(f.NOM, 'Inconnu'), c.STATUT, "
+              "       c.DATECOMMANDE, c.DATELIVRAISON, NVL(c.MONTANTTOTAL, 0), NVL(c.QUANTITE, 0) "
+              "FROM COMMANDE c LEFT JOIN FOURNISSEUR f ON f.IDFOURNISSEUR = c.IDFOURNISSEUR "
+              "WHERE c.DATECOMMANDE >= :debut "
+              "ORDER BY c.DATECOMMANDE");
+    q.bindValue(":debut", debutPeriode(nbMois));
+    if (!q.exec())
+        return lignes;
+
+    while (q.next()) {
+        QVariantMap ligne;
+        ligne["id"] = q.value(0).toInt();
+        ligne["idFournisseur"] = q.value(1).toInt();
+        ligne["fournisseur"] = q.value(2).toString();
+        ligne["statut"] = q.value(3).toString();
+        ligne["dateCommande"] = q.value(4).toDate();
+        ligne["dateLivraison"] = q.value(5).toDate();
+        ligne["montant"] = q.value(6).toDouble();
+        ligne["quantite"] = q.value(7).toInt();
+        lignes.append(ligne);
+    }
+    return lignes;
+}
+
+int Commande::nombreVoisins()
+{
+    return 5;      // k : assez pour lisser, assez peu pour rester explicable
+}
+
+/* Distance entre la commande à venir et une commande passée.
+ * Quatre écarts possibles, chacun ramené entre 0 et 1 puis pondéré :
+ * le fournisseur, la quantité, la proximité dans l'année et le délai
+ * demandé. Un poids à 0 retire purement et simplement l'axe du calcul.
+ *
+ * C'est le mécanisme qui garantit qu'on ne triche pas : pour prédire la
+ * quantité on met son poids à 0, pour prédire le délai on met le sien à
+ * 0. On ne cherche jamais les voisins avec la grandeur recherchée. */
+double Commande::distanceCommande(const QVariantMap &ligne,
+                                  int idFournisseur, int quantite,
+                                  int delaiJours, const QDate &date,
+                                  double poidsFournisseur, double poidsQuantite,
+                                  double poidsMois, double poidsDelai)
+{
+    double total = 0.0;
+
+    if (poidsFournisseur > 0.0) {
+        const double memeFournisseur =
+            (ligne.value("idFournisseur").toInt() == idFournisseur) ? 0.0 : 1.0;
+        total += poidsFournisseur * memeFournisseur;
+    }
+
+    if (poidsQuantite > 0.0 && quantite > 0) {
+        const double q1 = qMax(1.0, double(quantite));
+        const double q2 = qMax(1.0, ligne.value("quantite").toDouble());
+        total += poidsQuantite * (qAbs(q1 - q2) / qMax(q1, q2));        // 0 .. 1
+    }
+
+    const QDate d = ligne.value("dateCommande").toDate();
+
+    if (poidsMois > 0.0 && d.isValid() && date.isValid()) {
+        const int diff = qAbs(d.month() - date.month());
+        total += poidsMois * (qMin(diff, 12 - diff) / 6.0);             // 0 .. 1, cyclique
+    }
+
+    if (poidsDelai > 0.0 && delaiJours >= 0) {
+        const QDate dl = ligne.value("dateLivraison").toDate();
+        if (d.isValid() && dl.isValid()) {
+            const double e1 = qMax(1.0, double(delaiJours));
+            const double e2 = qMax(1.0, double(d.daysTo(dl)));
+            total += poidsDelai * (qAbs(e1 - e2) / qMax(e1, e2));       // 0 .. 1
+        }
+    }
+
+    return total;
+}
+
+/* Fabrique commune aux deux recherches : on écarte les commandes
+ * inutilisables, on calcule la distance avec les poids reçus, puis on trie.
+ * Seuls les poids changent d'un appel à l'autre. */
+QVector<QVariantMap> Commande::voisinsTries(const QVector<QVariantMap> &lignes,
+                                            int idFournisseur, int quantite,
+                                            int delaiJours, const QDate &date,
+                                            int k, bool exigerQuantite, bool exigerDelai,
+                                            double pFournisseur, double pQuantite,
+                                            double pMois, double pDelai)
+{
+    QVector<QVariantMap> candidats;
+
+    for (const QVariantMap &l : lignes) {
+        // Une commande annulée n'a jamais été honorée : elle n'apprend rien
+        if (l.value("statut").toString() == QString::fromUtf8("Annulée"))
+            continue;
+
+        const QDate dc = l.value("dateCommande").toDate();
+        const QDate dl = l.value("dateLivraison").toDate();
+        const int delai = (dc.isValid() && dl.isValid()) ? int(dc.daysTo(dl)) : -1;
+
+        // On n'apprend que sur les commandes où la grandeur cherchée existe
+        if (exigerQuantite && l.value("quantite").toInt() <= 0)
+            continue;
+        if (exigerDelai && delai < 0)
+            continue;
+
+        QVariantMap v = l;
+        v["delai"] = delai;
+        v["distance"] = distanceCommande(l, idFournisseur, quantite,
+                                         delaiJours, date,
+                                         pFournisseur, pQuantite, pMois, pDelai);
+        candidats.append(v);
+    }
+
+    std::sort(candidats.begin(), candidats.end(),
+              [](const QVariantMap &a, const QVariantMap &b) {
+                  return a.value("distance").toDouble() < b.value("distance").toDouble();
+              });
+
+    return candidats.mid(0, qMax(1, k));
+}
+
+/* Voisins servant à prédire la QUANTITÉ.
+ * Poids : fournisseur 3, mois 2, délai demandé 1. La quantité est à 0,
+ * puisque c'est elle que l'on cherche. */
+QVector<QVariantMap> Commande::voisinsPourQuantite(int idFournisseur, int delaiJours,
+                                                   const QDate &date, int k)
+{
+    return voisinsTries(historique(36), idFournisseur, 0, delaiJours, date, k,
+                        /*exigerQuantite*/ true, /*exigerDelai*/ false,
+                        3.0, 0.0, 2.0, 1.0);
+}
+
+/* Voisins servant à prédire le DÉLAI.
+ * Poids : fournisseur 3, quantité 2, mois 1. Le délai est à 0. */
+QVector<QVariantMap> Commande::voisinsPourDelai(int idFournisseur, int quantite,
+                                                const QDate &date, int k)
+{
+    return voisinsTries(historique(36), idFournisseur, quantite, -1, date, k,
+                        /*exigerQuantite*/ false, /*exigerDelai*/ true,
+                        3.0, 2.0, 1.0, 0.0);
+}
+
+QVariantMap Commande::predire(int idFournisseur, int quantiteConnue,
+                              int delaiJours, const QDate &date)
+{
+    QVariantMap resultat;
+    resultat["suffisant"] = false;
+    resultat["quantite"] = -1.0;
+    resultat["delai"] = -1.0;
+    resultat["voisinsQuantite"] = 0;
+    resultat["voisinsDelai"] = 0;
+
+    const QVector<QVariantMap> pourQuantite =
+        voisinsPourQuantite(idFournisseur, delaiJours, date, nombreVoisins());
+    const QVector<QVariantMap> pourDelai =
+        voisinsPourDelai(idFournisseur, quantiteConnue, date, nombreVoisins());
+
+    /* ---- Quantité : moyenne des quantités voisines, pondérée par
+     * l'inverse de la distance. Un voisin très ressemblant pèse plus qu'un
+     * voisin lointain ; le 0,3 empêche un voisin identique de peser
+     * l'infini. ---- */
+    int utilisesQuantite = 0;
+    double sommeQuantite = 0.0, poidsQuantite = 0.0;
+    for (const QVariantMap &v : pourQuantite) {
+        const double q = v.value("quantite").toDouble();
+        if (q <= 0.0)
+            continue;
+        const double poids = 1.0 / (0.3 + v.value("distance").toDouble());
+        sommeQuantite += poids * q;
+        poidsQuantite += poids;
+        utilisesQuantite += 1;
+    }
+    resultat["voisinsQuantite"] = utilisesQuantite;
+    // En dessous de trois voisins exploitables, on préfère ne rien annoncer
+    if (utilisesQuantite >= 3 && poidsQuantite > 0.0)
+        resultat["quantite"] = sommeQuantite / poidsQuantite;
+
+    // ---- Délai : même principe, sur les commandes dont les deux dates existent ----
+    int utilisesDelai = 0;
+    double sommeDelai = 0.0, poidsDelai = 0.0;
+    for (const QVariantMap &v : pourDelai) {
+        const double d = v.value("delai").toDouble();
+        if (d < 0.0)
+            continue;
+        const double poids = 1.0 / (0.3 + v.value("distance").toDouble());
+        sommeDelai += poids * d;
+        poidsDelai += poids;
+        utilisesDelai += 1;
+    }
+    resultat["voisinsDelai"] = utilisesDelai;
+    if (utilisesDelai >= 3 && poidsDelai > 0.0)
+        resultat["delai"] = sommeDelai / poidsDelai;
+
+    // Une seule des deux prédictions suffit à rendre le panneau utile
+    resultat["suffisant"] = (resultat["quantite"].toDouble() >= 0.0
+                             || resultat["delai"].toDouble() >= 0.0);
+    return resultat;
+}
+
+QVariantMap Commande::predire(const QString &nomFournisseur, int quantiteConnue,
+                              int delaiJours, const QDate &date)
+{
+    QSqlQuery q;
+    q.prepare("SELECT IDFOURNISSEUR FROM FOURNISSEUR WHERE UPPER(NOM) = UPPER(:nom)");
+    q.bindValue(":nom", nomFournisseur.trimmed());
+    if (!q.exec() || !q.next()) {
+        QVariantMap vide;
+        vide["suffisant"] = false;
+        vide["quantite"] = -1.0;
+        vide["delai"] = -1.0;
+        vide["voisinsQuantite"] = 0;
+        vide["voisinsDelai"] = 0;
+        return vide;
+    }
+    return predire(q.value(0).toInt(), quantiteConnue, delaiJours, date);
+}
+
+double Commande::erreurPredictionQuantite()
+{
+    /* Validation : chaque commande connue est prédite à partir de TOUTES LES
+     * AUTRES, elle-même retirée du jeu (méthode dite « laisser-un-de-côté »,
+     * ou leave-one-out). On mesure l'écart moyen en pourcentage entre la
+     * quantité prévue et la quantité réellement commandée.
+     *
+     * C'est ce chiffre qui dit si le modèle vaut quelque chose : il est
+     * calculé sur des commandes que le modèle n'a pas vues. */
+    const QVector<QVariantMap> lignes = historique(36);
+    if (lignes.size() < 10)
+        return -1.0;
+
+    double somme = 0.0;
+    int comptees = 0;
+    for (const QVariantMap &cible : lignes) {
+        const double reel = cible.value("quantite").toDouble();
+        if (reel <= 0.0 || cible.value("statut").toString() == QString::fromUtf8("Annulée"))
+            continue;
+
+        const QDate dc = cible.value("dateCommande").toDate();
+        const QDate dl = cible.value("dateLivraison").toDate();
+        const int delaiCible = (dc.isValid() && dl.isValid()) ? int(dc.daysTo(dl)) : -1;
+
+        QVector<QVariantMap> autres;
+        for (const QVariantMap &l : lignes) {
+            if (l.value("id").toInt() == cible.value("id").toInt())
+                continue;                          // on retire la commande à prédire
+            if (l.value("statut").toString() == QString::fromUtf8("Annulée")
+                || l.value("quantite").toInt() <= 0)
+                continue;
+            QVariantMap v = l;
+            // Mêmes poids que voisinsPourQuantite : la quantité reste à 0
+            v["distance"] = distanceCommande(l, cible.value("idFournisseur").toInt(),
+                                             0, delaiCible, dc,
+                                       3.0, 0.0, 2.0, 1.0);
+            autres.append(v);
+        }
+        if (autres.size() < 3)
+            continue;
+
+        std::sort(autres.begin(), autres.end(),
+                  [](const QVariantMap &a, const QVariantMap &b) {
+                      return a.value("distance").toDouble() < b.value("distance").toDouble();
+                  });
+
+        double sommeVoisins = 0.0, poidsTotal = 0.0;
+        const int k = qMin(nombreVoisins(), autres.size());
+        for (int i = 0; i < k; ++i) {
+            const double poids = 1.0 / (0.3 + autres[i].value("distance").toDouble());
+            sommeVoisins += poids * autres[i].value("quantite").toDouble();
+            poidsTotal += poids;
+        }
+        if (poidsTotal <= 0.0)
+            continue;
+
+        const double prevu = sommeVoisins / poidsTotal;
+        somme += qAbs(prevu - reel) / reel;
+        comptees += 1;
+    }
+
+    return (comptees == 0) ? -1.0 : 100.0 * somme / comptees;
+}
+
+/* ==================================================================
+ *  MÉTIER 3 : conseiller d'achat
+ *  Moteur 1 : risque d'annulation (régression logistique apprise ici)
+ *  Moteur 2 : score des fournisseurs sur 100, détaillé et donc explicable
+ *  Moteur 3 : rédaction des conseils en français
+ * ================================================================== */
+double Commande::sigmoide(double x)
+{
+    if (x > 30.0)
+        return 1.0;
+    if (x < -30.0)
+        return 0.0;
+    return 1.0 / (1.0 + qExp(-x));
+}
+
+QMap<int, QVariantMap> Commande::profilsFournisseurs(const QVector<QVariantMap> &lignes)
+{
+    QMap<int, QVariantMap> profils;
+    QMap<int, int> total, annulees, sommeQuantite, nbDelais, sommeDelais;
+    QMap<int, QDate> premiere;
+    QMap<int, QString> noms;
+
+    for (const QVariantMap &l : lignes) {
+        const int f = l.value("idFournisseur").toInt();
+        noms[f] = l.value("fournisseur").toString();
+        total[f] += 1;
+        sommeQuantite[f] += l.value("quantite").toInt();
+        if (l.value("statut").toString() == QString::fromUtf8("Annulée"))
+            annulees[f] += 1;
+
+        const QDate dc = l.value("dateCommande").toDate();
+        const QDate dl = l.value("dateLivraison").toDate();
+        if (dc.isValid() && (!premiere.contains(f) || dc < premiere.value(f)))
+            premiere[f] = dc;
+        if (dc.isValid() && dl.isValid()) {
+            sommeDelais[f] += dc.daysTo(dl);
+            nbDelais[f] += 1;
+        }
+    }
+
+    for (auto it = total.cbegin(); it != total.cend(); ++it) {
+        const int f = it.key();
+        const int nb = it.value();
+        QVariantMap p;
+        p["nom"] = noms.value(f);
+        p["total"] = nb;
+        p["annulees"] = annulees.value(f, 0);
+        p["tauxAnnulation"] = nb > 0 ? double(annulees.value(f, 0)) / nb : 0.0;
+        p["quantiteMoyenne"] = nb > 0 ? double(sommeQuantite.value(f, 0)) / nb : 0.0;
+        p["delaiMoyen"] = nbDelais.value(f, 0) > 0
+                              ? double(sommeDelais.value(f, 0)) / nbDelais.value(f)
+                              : 0.0;
+        p["premiere"] = premiere.value(f);
+        profils[f] = p;
+    }
+    return profils;
+}
+
+QVector<double> Commande::variablesCommande(const QVariantMap &ligne,
+                                            const QMap<int, QVariantMap> &profils)
+{
+    const QVariantMap p = profils.value(ligne.value("idFournisseur").toInt());
+    const QDate dc = ligne.value("dateCommande").toDate();
+    const QDate dl = ligne.value("dateLivraison").toDate();
+
+    const double tauxPasse = p.value("tauxAnnulation", 0.0).toDouble();
+    const double delai = (dc.isValid() && dl.isValid()) ? dc.daysTo(dl) : 7.0;
+    const double quantiteMoyenne = qMax(1.0, p.value("quantiteMoyenne", 1.0).toDouble());
+    const QDate premiere = p.value("premiere").toDate();
+    const double anciennete = (premiere.isValid() && dc.isValid())
+                                  ? qBound(0.0, premiere.daysTo(dc) / 365.0, 3.0)
+                                  : 0.0;
+
+    QVector<double> x;
+    x.append(1.0);                                                        // biais
+    x.append(tauxPasse);                                                  // annulations passées du fournisseur
+    x.append(qBound(0.0, delai / 30.0, 2.0));                             // délai demandé
+    x.append(qBound(0.0, ligne.value("quantite").toDouble() / quantiteMoyenne, 3.0));
+    x.append((dc.isValid() ? dc.month() : 1) / 12.0);                     // mois de la commande
+    x.append(anciennete);                                                 // ancienneté de la relation
+    return x;
+}
+
+bool Commande::entrainerModele()
+{
+    m_modeleEntraine = false;
+    m_coefficients.clear();
+
+    const QVector<QVariantMap> lignes = historique(36);
+    /* Garde-fou : en dessous de vingt commandes, le modèle ne s'entraîne pas.
+     * Mieux vaut le dire que d'afficher un chiffre trompeur. */
+    if (lignes.size() < 20)
+        return false;
+
+    const QMap<int, QVariantMap> profils = profilsFournisseurs(lignes);
+
+    /* On n'apprend que sur les commandes dont l'issue est connue : une commande
+     * encore au statut « Commandée » n'est ni annulée ni honorée. */
+    QVector<QVector<double> > X;
+    QVector<double> y;
+    for (const QVariantMap &l : lignes) {
+        const QString statutLigne = l.value("statut").toString();
+        if (statutLigne != QString::fromUtf8("Livrée") && statutLigne != QString::fromUtf8("Annulée"))
+            continue;
+        X.append(variablesCommande(l, profils));
+        y.append(statutLigne == QString::fromUtf8("Annulée") ? 1.0 : 0.0);
+    }
+    if (X.size() < 20)
+        return false;
+
+    /* Descente de gradient sur la vraisemblance logistique. Les coefficients ne
+     * sont pas écrits à la main : si les données changent, le modèle change.
+     * C'est ce qui en fait un apprentissage et non une règle fixe. */
+    const int nbVariables = X.first().size();
+    QVector<double> w(nbVariables, 0.0);
+    const double pas = 0.3;
+    const double regularisation = 0.01;      // évite des poids démesurés sur peu de données
+
+    for (int iteration = 0; iteration < 3000; ++iteration) {
+        QVector<double> gradient(nbVariables, 0.0);
+        for (int i = 0; i < X.size(); ++i) {
+            double z = 0.0;
+            for (int j = 0; j < nbVariables; ++j)
+                z += w[j] * X[i][j];
+            const double ecart = sigmoide(z) - y[i];
+            for (int j = 0; j < nbVariables; ++j)
+                gradient[j] += ecart * X[i][j];
+        }
+        for (int j = 0; j < nbVariables; ++j) {
+            gradient[j] = gradient[j] / X.size() + (j == 0 ? 0.0 : regularisation * w[j]);
+            w[j] -= pas * gradient[j];
+        }
+    }
+
+    m_coefficients = w;
+    m_modeleEntraine = true;
+    return true;
+}
+
+double Commande::risqueAnnulation(int idFournisseur, int quantite, int delaiJours, const QDate &date)
+{
+    if (!m_modeleEntraine && !entrainerModele())
+        return -1.0;              // « historique insuffisant pour un apprentissage fiable »
+
+    const QVector<QVariantMap> lignes = historique(36);
+    const QMap<int, QVariantMap> profils = profilsFournisseurs(lignes);
+
+    QVariantMap ligne;
+    ligne["idFournisseur"] = idFournisseur;
+    ligne["quantite"] = quantite;
+    ligne["dateCommande"] = date;
+    ligne["dateLivraison"] = date.isValid() ? date.addDays(qMax(0, delaiJours)) : QDate();
+
+    const QVector<double> x = variablesCommande(ligne, profils);
+    double z = 0.0;
+    for (int j = 0; j < x.size() && j < m_coefficients.size(); ++j)
+        z += m_coefficients[j] * x[j];
+    return 100.0 * sigmoide(z);
+}
+
+double Commande::risqueAnnulation(const QString &nomFournisseur, int quantite,
+                                  int delaiJours, const QDate &date)
+{
+    QSqlQuery q;
+    q.prepare("SELECT IDFOURNISSEUR FROM FOURNISSEUR WHERE UPPER(NOM) = UPPER(:nom)");
+    q.bindValue(":nom", nomFournisseur.trimmed());
+    if (!q.exec() || !q.next())
+        return -1.0;
+    return risqueAnnulation(q.value(0).toInt(), quantite, delaiJours, date);
+}
 
 /* ==================================================================
  *  CamembertCommande : répartition des commandes par statut

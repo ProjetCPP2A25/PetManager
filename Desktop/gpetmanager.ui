@@ -809,7 +809,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
               </property>
               <property name="maximumSize">
                <size>
-                <width>300</width>
+                <width>280</width>
                 <height>36</height>
                </size>
               </property>
@@ -3586,6 +3586,52 @@ QCalendarWidget QAbstractItemView:enabled {
 QCalendarWidget QAbstractItemView:disabled { color: #9BB0B0; }
 
 /* cadres : formulaire et détails */
+QScrollArea#scrollStatsCommande, QScrollArea#scrollStatsCommande &gt; QWidget &gt; QWidget {
+    background: transparent; border: none; }
+QWidget#contenuStatsCommande { background: transparent; }
+QScrollArea#scrollFormCommande, QScrollArea#scrollFormCommande &gt; QWidget &gt; QWidget {
+    background: transparent; border: none; }
+QWidget#contenuFormCommande { background: transparent; }
+QFrame#framePredictionCommande { background: white; border: 1px solid #E0E8E8; border-radius: 10px; }
+QLabel#lblTitrePredictionCommande {
+    background: #2A8C86; color: white; font-weight: bold; font-size: 14px; padding: 11px 18px;
+    border: none; border-top-left-radius: 10px; border-top-right-radius: 10px; }
+QScrollArea#scrollPredictionCommande, QScrollArea#scrollPredictionCommande &gt; QWidget &gt; QWidget {
+    background: transparent; border: none; }
+QWidget#contenuPredictionCommande { background: transparent; }
+QLabel#lblPredictionIntroCommande, QLabel#lblPredictionVoisinsCommande,
+QLabel#lblPredictionErreurCommande, QLabel#lblRisqueTexteCommande {
+    color: #44585C; font-size: 12px; border: none; background: transparent; }
+QLabel#lblRisqueTitreCommande {
+    color: #17363A; font-weight: bold; font-size: 13px; border: none; background: transparent; }
+QLabel#lblPredictionQuantiteCommande, QLabel#lblPredictionDelaiCommande,
+QLabel#lblPredictionRisqueCommande {
+    color: #17363A; font-size: 15px; border: none; background: transparent; }
+QTableWidget#tableVoisinsCommande {
+    background: white; color: #1E3A3A; font-size: 12px; border: 1px solid #E0E8E8;
+    border-radius: 8px; }
+QTableWidget#tableVoisinsCommande QHeaderView::section {
+    background: white; color: #17363A; font-weight: bold; padding: 7px 6px;
+    border: none; border-bottom: 1px solid #E0E8E8; }
+QPushButton#btnPredictionCommande, QPushButton#btnActualiserPredictionCommande {
+    background: #2A8C86; color: white; border: none; border-radius: 8px;
+    font-weight: bold; font-size: 13px; padding: 0 14px; }
+QPushButton#btnPredictionCommande:hover, QPushButton#btnActualiserPredictionCommande:hover {
+    background: #1F6F6B; }
+QPushButton#btnFermerPredictionCommande {
+    background: white; color: #2A8C86; border: 1px solid #2A8C86; border-radius: 8px;
+    font-weight: bold; font-size: 13px; }
+QPushButton#btnFermerPredictionCommande:hover { background: #E6F2F1; }
+/* barres de defilement : sans ces regles, le fond sombre de Windows apparait
+   dans les tableaux et les zones defilantes (les « bandes sombres ») */
+QWidget#pageCommandes QScrollBar:vertical {
+    background: #F2F7F7; width: 10px; margin: 2px; border-radius: 4px; }
+QWidget#pageCommandes QScrollBar::handle:vertical {
+    background: #C9DAD9; border-radius: 4px; min-height: 26px; }
+QWidget#pageCommandes QScrollBar::add-line, QWidget#pageCommandes QScrollBar::sub-line {
+    height: 0; width: 0; }
+QWidget#pageCommandes QScrollBar::add-page, QWidget#pageCommandes QScrollBar::sub-page {
+    background: #F2F7F7; }
 QFrame#frameFormCommande, QFrame#frameDetailsCommande, QFrame#frameStatsCommande {
     background: white; border: 1px solid #E0E8E8; border-radius: 10px; }
 
@@ -3613,10 +3659,11 @@ QPushButton#btnAjouterCommande, QPushButton#btnStatsCommande, QPushButton#btnEnr
     font-weight: bold; font-size: 13px; padding: 0 18px; }
 QPushButton#btnAjouterCommande:hover, QPushButton#btnEnregistrerCommande:hover,
 QPushButton#btnExporterCommande:hover, QPushButton#btnStatsCommande:hover, QPushButton#btnExporterStatsCommande:hover { background: #1F6F6B; }
-QPushButton#btnAnnulerCommande, QPushButton#btnFermerStatsCommande {
+QPushButton#btnAnnulerCommande, QPushButton#btnFermerStatsCommande, QPushButton#btnFermerDetailsCommande {
     background: white; color: #2A8C86; border: 1px solid #2A8C86; border-radius: 8px;
     font-weight: bold; font-size: 13px; }
-QPushButton#btnAnnulerCommande:hover { background: #E6F2F1; }
+QPushButton#btnAnnulerCommande:hover, QPushButton#btnFermerStatsCommande:hover,
+QPushButton#btnFermerDetailsCommande:hover { background: #E6F2F1; }
 
 /* tableau */
 QTableView#tableCommande {
@@ -3656,7 +3703,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
              <widget class="QLineEdit" name="txtRechercheCommande">
               <property name="minimumSize">
                <size>
-                <width>250</width>
+                <width>220</width>
                 <height>32</height>
                </size>
               </property>
@@ -3699,7 +3746,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
              <widget class="QComboBox" name="cmbTriCommande">
               <property name="minimumSize">
                <size>
-                <width>230</width>
+                <width>200</width>
                 <height>32</height>
                </size>
               </property>
@@ -3718,22 +3765,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
               </property>
              </spacer>
             </item>
-            <item>
-             <widget class="QPushButton" name="btnStatsCommande">
-              <property name="minimumSize">
-               <size>
-                <width>150</width>
-                <height>38</height>
-               </size>
-              </property>
-              <property name="cursor">
-               <cursorShape>PointingHandCursor</cursorShape>
-              </property>
-              <property name="text">
-               <string>Statistiques</string>
-              </property>
-             </widget>
-            </item>
+            
             <item>
              <widget class="QPushButton" name="btnAjouterCommande">
               <property name="minimumSize">
@@ -3749,6 +3781,58 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                <string>+ Ajouter</string>
               </property>
              </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="layoutMetiersCommande">
+            <property name="spacing">
+             <number>12</number>
+            </property>
+            <item>
+            <widget class="QPushButton" name="btnStatsCommande">
+            <property name="minimumSize">
+            <size>
+            <width>150</width>
+            <height>38</height>
+            </size>
+            </property>
+            <property name="cursor">
+            <cursorShape>PointingHandCursor</cursorShape>
+            </property>
+            <property name="text">
+            <string>Statistiques</string>
+            </property>
+            </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btnPredictionCommande">
+              <property name="minimumSize">
+               <size>
+                <width>130</width>
+                <height>38</height>
+               </size>
+              </property>
+              <property name="cursor">
+               <cursorShape>PointingHandCursor</cursorShape>
+              </property>
+              <property name="text">
+               <string>Prédiction</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacerMetiersCommande">
+              <property name="orientation">
+               <enum>Qt::Orientation::Horizontal</enum>
+              </property>
+              <property name="sizeHint" stdset="0">
+               <size>
+                <width>40</width>
+                <height>20</height>
+               </size>
+              </property>
+             </spacer>
             </item>
            </layout>
           </item>
@@ -4011,6 +4095,22 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                      </property>
                     </spacer>
                    </item>
+                   <item row="4" column="0" colspan="2">
+                    <widget class="QPushButton" name="btnFermerDetailsCommande">
+                     <property name="maximumSize">
+                      <size>
+                       <width>150</width>
+                       <height>36</height>
+                      </size>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>Fermer</string>
+                     </property>
+                    </widget>
+                   </item>
                    <item row="4" column="3" colspan="2">
                     <widget class="QPushButton" name="btnExporterCommande">
                      <property name="maximumSize">
@@ -4114,15 +4214,157 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                   </widget>
                  </item>
                  <item>
-                  <layout class="QVBoxLayout" name="layoutChampsCommande">
-                   <property name="spacing">
-                    <number>6</number>
+                  <widget class="QScrollArea" name="scrollFormCommande">
+                   <property name="widgetResizable">
+                    <bool>true</bool>
                    </property>
+                   <property name="frameShape">
+                    <enum>QFrame::Shape::NoFrame</enum>
+                   </property>
+                   <property name="horizontalScrollBarPolicy">
+                    <enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum>
+                   </property>
+                   <widget class="QWidget" name="contenuFormCommande">
+                    <layout class="QVBoxLayout" name="layoutChampsCommande">
+                                       <property name="spacing">
+                                        <number>6</number>
+                                       </property>
+                                       <property name="leftMargin">
+                                        <number>20</number>
+                                       </property>
+                                       <property name="topMargin">
+                                        <number>14</number>
+                                       </property>
+                                       <property name="rightMargin">
+                                        <number>20</number>
+                                       </property>
+                                       <property name="bottomMargin">
+                                        <number>18</number>
+                                       </property>
+                                       <item>
+                                        <widget class="QLabel" name="lblRisqueTitreCommande">
+                                         <property name="text">
+                                          <string>Risque d'annulation estimé</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLabel" name="lblRisqueTexteCommande">
+                                         <property name="minimumSize">
+                                          <size>
+                                           <width>0</width>
+                                           <height>42</height>
+                                          </size>
+                                         </property>
+                                         <property name="text">
+                                          <string></string>
+                                         </property>
+                                         <property name="textFormat">
+                                          <enum>Qt::TextFormat::RichText</enum>
+                                         </property>
+                                         <property name="wordWrap">
+                                          <bool>true</bool>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLabel" name="lblChamp0Commande">
+                                         <property name="text">
+                                          <string>Date de commande</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QDateEdit" name="dateCmdCommande">
+                                         <property name="calendarPopup">
+                                          <bool>true</bool>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLabel" name="lblChamp1Commande">
+                                         <property name="text">
+                                          <string>Date de livraison</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QDateEdit" name="dateLivCommande">
+                                         <property name="calendarPopup">
+                                          <bool>true</bool>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLabel" name="lblChamp2Commande">
+                                         <property name="text">
+                                          <string>Nom du fournisseur</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLineEdit" name="txtFournisseurCommande">
+                                         <property name="placeholderText">
+                                          <string>Entrer le nom du fournisseur</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLabel" name="lblChamp3Commande">
+                                         <property name="text">
+                                          <string>Quantité</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLineEdit" name="txtQuantiteCommande">
+                                         <property name="placeholderText">
+                                          <string>Entrer la quantité</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLabel" name="lblChamp4Commande">
+                                         <property name="text">
+                                          <string>Statut</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QComboBox" name="cmbStatutFormCommande"/>
+                                       </item>
+                                       <item>
+                                        <widget class="QLabel" name="lblChamp5Commande">
+                                         <property name="text">
+                                          <string>Employé</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QComboBox" name="cmbEmployeCommande"/>
+                                       </item>
+                                       <item>
+                                        <spacer name="spacerFormCommande">
+                                         <property name="orientation">
+                                          <enum>Qt::Orientation::Vertical</enum>
+                                         </property>
+                                         <property name="sizeHint" stdset="0">
+                                          <size>
+                                           <width>20</width>
+                                           <height>10</height>
+                                          </size>
+                                         </property>
+                                        </spacer>
+                                       </item>
+
+                                      </layout>
+                   </widget>
+                  </widget>
+                 </item>
+                                   <item>
+                   <layout class="QHBoxLayout" name="layoutBoutonsFormCommande">
                    <property name="leftMargin">
                     <number>20</number>
-                   </property>
-                   <property name="topMargin">
-                    <number>14</number>
                    </property>
                    <property name="rightMargin">
                     <number>20</number>
@@ -4130,140 +4372,283 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                    <property name="bottomMargin">
                     <number>18</number>
                    </property>
-                   <item>
-                    <widget class="QLabel" name="lblChamp0Commande">
-                     <property name="text">
-                      <string>Date de commande</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QDateEdit" name="dateCmdCommande">
-                     <property name="calendarPopup">
-                      <bool>true</bool>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLabel" name="lblChamp1Commande">
-                     <property name="text">
-                      <string>Date de livraison</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QDateEdit" name="dateLivCommande">
-                     <property name="calendarPopup">
-                      <bool>true</bool>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLabel" name="lblChamp2Commande">
-                     <property name="text">
-                      <string>Nom du fournisseur</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLineEdit" name="txtFournisseurCommande">
-                     <property name="placeholderText">
-                      <string>Entrer le nom du fournisseur</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLabel" name="lblChamp3Commande">
-                     <property name="text">
-                      <string>Quantité</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLineEdit" name="txtQuantiteCommande">
-                     <property name="placeholderText">
-                      <string>Entrer la quantité</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLabel" name="lblChamp4Commande">
-                     <property name="text">
-                      <string>Statut</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QComboBox" name="cmbStatutFormCommande"/>
-                   </item>
-                   <item>
-                    <widget class="QLabel" name="lblChamp5Commande">
-                     <property name="text">
-                      <string>Employé</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QComboBox" name="cmbEmployeCommande"/>
-                   </item>
-                   <item>
-                    <spacer name="spacerFormCommande">
-                     <property name="orientation">
-                      <enum>Qt::Orientation::Vertical</enum>
-                     </property>
-                     <property name="sizeHint" stdset="0">
-                      <size>
-                       <width>20</width>
-                       <height>10</height>
-                      </size>
-                     </property>
-                    </spacer>
-                   </item>
-                   <item>
-                    <layout class="QHBoxLayout" name="layoutBoutonsFormCommande">
+                    <property name="spacing">
+                     <number>10</number>
+                    </property>
+                    <item>
+                     <widget class="QPushButton" name="btnAnnulerCommande">
+                      <property name="minimumSize">
+                       <size>
+                        <width>0</width>
+                        <height>38</height>
+                       </size>
+                      </property>
+                      <property name="cursor">
+                       <cursorShape>PointingHandCursor</cursorShape>
+                      </property>
+                      <property name="text">
+                       <string>Annuler</string>
+                      </property>
+                     </widget>
+                    </item>
+                    <item>
+                     <widget class="QPushButton" name="btnEnregistrerCommande">
+                      <property name="minimumSize">
+                       <size>
+                        <width>0</width>
+                        <height>38</height>
+                       </size>
+                      </property>
+                      <property name="cursor">
+                       <cursorShape>PointingHandCursor</cursorShape>
+                      </property>
+                      <property name="text">
+                       <string>Enregistrer</string>
+                      </property>
+                     </widget>
+                    </item>
+                   </layout>
+                  </item>
+
+                </layout>
+               </widget>
+              </item>
+                            <item>
+               <widget class="QFrame" name="framePredictionCommande">
+                <property name="minimumSize">
+                 <size>
+                  <width>340</width>
+                  <height>0</height>
+                 </size>
+                </property>
+                <property name="maximumSize">
+                 <size>
+                  <width>340</width>
+                  <height>16777215</height>
+                 </size>
+                </property>
+                <property name="visible">
+                 <bool>false</bool>
+                </property>
+                <layout class="QVBoxLayout" name="layoutPredictionCommande">
+                 <property name="spacing">
+                  <number>0</number>
+                 </property>
+                 <property name="leftMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="topMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="rightMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="bottomMargin">
+                  <number>0</number>
+                 </property>
+                 <item>
+                  <widget class="QLabel" name="lblTitrePredictionCommande">
+                   <property name="text">
+                    <string>Prédiction</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QScrollArea" name="scrollPredictionCommande">
+                   <property name="widgetResizable">
+                    <bool>true</bool>
+                   </property>
+                   <property name="frameShape">
+                    <enum>QFrame::Shape::NoFrame</enum>
+                   </property>
+                   <property name="horizontalScrollBarPolicy">
+                    <enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum>
+                   </property>
+                   <widget class="QWidget" name="contenuPredictionCommande">
+                    <layout class="QVBoxLayout" name="layoutContenuPredictionCommande">
                      <property name="spacing">
+                      <number>8</number>
+                     </property>
+                     <property name="leftMargin">
+                      <number>18</number>
+                     </property>
+                     <property name="topMargin">
+                      <number>14</number>
+                     </property>
+                     <property name="rightMargin">
+                      <number>18</number>
+                     </property>
+                     <property name="bottomMargin">
                       <number>10</number>
                      </property>
-                     <item>
-                      <widget class="QPushButton" name="btnAnnulerCommande">
-                       <property name="minimumSize">
-                        <size>
-                         <width>0</width>
-                         <height>38</height>
-                        </size>
-                       </property>
-                       <property name="cursor">
-                        <cursorShape>PointingHandCursor</cursorShape>
-                       </property>
-                       <property name="text">
-                        <string>Annuler</string>
-                       </property>
-                      </widget>
-                     </item>
-                     <item>
-                      <widget class="QPushButton" name="btnEnregistrerCommande">
-                       <property name="minimumSize">
-                        <size>
-                         <width>0</width>
-                         <height>38</height>
-                        </size>
-                       </property>
-                       <property name="cursor">
-                        <cursorShape>PointingHandCursor</cursorShape>
-                       </property>
-                       <property name="text">
-                        <string>Enregistrer</string>
-                       </property>
-                      </widget>
-                     </item>
+                   <item>
+                    <widget class="QLabel" name="lblPredictionIntroCommande">
+                     <property name="text">
+                      <string></string>
+                     </property>
+                     <property name="textFormat">
+                      <enum>Qt::TextFormat::RichText</enum>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblPredictionQuantiteCommande">
+                     <property name="minimumSize">
+                      <size>
+                       <width>0</width>
+                       <height>30</height>
+                      </size>
+                     </property>
+                     <property name="text">
+                      <string></string>
+                     </property>
+                     <property name="textFormat">
+                      <enum>Qt::TextFormat::RichText</enum>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblPredictionDelaiCommande">
+                     <property name="minimumSize">
+                      <size>
+                       <width>0</width>
+                       <height>30</height>
+                      </size>
+                     </property>
+                     <property name="text">
+                      <string></string>
+                     </property>
+                     <property name="textFormat">
+                      <enum>Qt::TextFormat::RichText</enum>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblPredictionRisqueCommande">
+                     <property name="minimumSize">
+                      <size>
+                       <width>0</width>
+                       <height>30</height>
+                      </size>
+                     </property>
+                     <property name="text">
+                      <string></string>
+                     </property>
+                     <property name="textFormat">
+                      <enum>Qt::TextFormat::RichText</enum>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblPredictionVoisinsCommande">
+                     <property name="text">
+                      <string></string>
+                     </property>
+                     <property name="textFormat">
+                      <enum>Qt::TextFormat::RichText</enum>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QTableWidget" name="tableVoisinsCommande">
+                     <property name="minimumSize">
+                      <size>
+                       <width>0</width>
+                       <height>170</height>
+                      </size>
+                     </property>
+                     <property name="editTriggers">
+                      <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
+                     </property>
+                     <property name="showGrid">
+                      <bool>false</bool>
+                     </property>
+                     <attribute name="verticalHeaderVisible">
+                      <bool>false</bool>
+                     </attribute>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblPredictionErreurCommande">
+                     <property name="text">
+                      <string></string>
+                     </property>
+                     <property name="textFormat">
+                      <enum>Qt::TextFormat::RichText</enum>
+                     </property>
+                     <property name="wordWrap">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
                     </layout>
+                   </widget>
+                  </widget>
+                 </item>
+                 <item>
+                  <layout class="QHBoxLayout" name="layoutBoutonsPredictionCommande">
+                   <property name="leftMargin">
+                    <number>18</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>18</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>14</number>
+                   </property>
+                   <item>
+                    <widget class="QPushButton" name="btnFermerPredictionCommande">
+                     <property name="minimumSize">
+                      <size>
+                       <width>140</width>
+                       <height>36</height>
+                      </size>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>Fermer</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QPushButton" name="btnActualiserPredictionCommande">
+                     <property name="minimumSize">
+                      <size>
+                       <width>150</width>
+                       <height>36</height>
+                      </size>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>Actualiser</string>
+                     </property>
+                    </widget>
                    </item>
                   </layout>
                  </item>
                 </layout>
                </widget>
               </item>
-                            <item>
+              <item>
                <widget class="QFrame" name="frameStatsCommande">
                 <property name="visible">
                  <bool>false</bool>
@@ -4304,112 +4689,135 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                   </widget>
                  </item>
                  <item>
-                  <layout class="QVBoxLayout" name="layoutStatsCommande">
-                   <property name="spacing">
-                    <number>8</number>
+                  <widget class="QScrollArea" name="scrollStatsCommande">
+                   <property name="widgetResizable">
+                    <bool>true</bool>
                    </property>
+                   <property name="frameShape">
+                    <enum>QFrame::Shape::NoFrame</enum>
+                   </property>
+                   <widget class="QWidget" name="contenuStatsCommande">
+  <layout class="QVBoxLayout" name="layoutStatsCommande">
+                     <property name="spacing">
+                      <number>8</number>
+                     </property>
+                     <property name="leftMargin">
+                      <number>18</number>
+                     </property>
+                     <property name="topMargin">
+                      <number>12</number>
+                     </property>
+                     <property name="rightMargin">
+                      <number>18</number>
+                     </property>
+                     <property name="bottomMargin">
+                      <number>14</number>
+                     </property>
+                     <item>
+                      <widget class="QLabel" name="lblStatsResumeCommande">
+                       <property name="text">
+                        <string/>
+                       </property>
+                       <property name="wordWrap">
+                        <bool>true</bool>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="lblStatsSousTitre0Commande">
+                       <property name="text">
+                        <string>Répartition par statut</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QWidget" name="zoneCamembertCommande" native="true">
+                       <property name="minimumSize">
+                        <size>
+                         <width>0</width>
+                         <height>250</height>
+                        </size>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="lblStatsSousTitre1Commande">
+                       <property name="text">
+                        <string>Fréquence</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QWidget" name="zoneHistogrammeCommande" native="true">
+                       <property name="minimumSize">
+                        <size>
+                         <width>0</width>
+                         <height>150</height>
+                        </size>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="lblStatsFrequenceCommande">
+                       <property name="text">
+                        <string/>
+                       </property>
+                       <property name="wordWrap">
+                        <bool>true</bool>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="lblStatsPeriodeCommande">
+                       <property name="text">
+                        <string/>
+                       </property>
+                       <property name="wordWrap">
+                        <bool>true</bool>
+                       </property>
+                      </widget>
+                     </item>
+                   
+                    </layout>
+                   </widget>
+                  </widget>
+                 </item>
+                 <item>
+                   <layout class="QHBoxLayout" name="layoutBoutonsStatsCommande">
                    <property name="leftMargin">
                     <number>18</number>
-                   </property>
-                   <property name="topMargin">
-                    <number>12</number>
                    </property>
                    <property name="rightMargin">
                     <number>18</number>
                    </property>
+                   <property name="topMargin">
+                    <number>0</number>
+                   </property>
                    <property name="bottomMargin">
                     <number>14</number>
                    </property>
-                   <item>
-                    <widget class="QLabel" name="lblStatsResumeCommande">
-                     <property name="text">
-                      <string/>
-                     </property>
-                     <property name="wordWrap">
-                      <bool>true</bool>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLabel" name="lblStatsSousTitre0Commande">
-                     <property name="text">
-                      <string>Répartition par statut</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QWidget" name="zoneCamembertCommande" native="true">
-                     <property name="minimumSize">
-                      <size>
-                       <width>0</width>
-                       <height>280</height>
-                      </size>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLabel" name="lblStatsSousTitre1Commande">
-                     <property name="text">
-                      <string>Fréquence</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QWidget" name="zoneHistogrammeCommande" native="true">
-                     <property name="minimumSize">
-                      <size>
-                       <width>0</width>
-                       <height>150</height>
-                      </size>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLabel" name="lblStatsFrequenceCommande">
-                     <property name="text">
-                      <string/>
-                     </property>
-                     <property name="wordWrap">
-                      <bool>true</bool>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <widget class="QLabel" name="lblStatsPeriodeCommande">
-                     <property name="text">
-                      <string/>
-                     </property>
-                     <property name="wordWrap">
-                      <bool>true</bool>
-                     </property>
-                    </widget>
-                   </item>
-                   <item>
-                    <layout class="QHBoxLayout" name="layoutBoutonsStatsCommande">
-                     <item>
-                      <widget class="QPushButton" name="btnFermerStatsCommande">
-                       <property name="cursor">
-                        <cursorShape>PointingHandCursor</cursorShape>
-                       </property>
-                       <property name="text">
-                        <string>Fermer</string>
-                       </property>
-                      </widget>
-                     </item>
-                     <item>
-                      <widget class="QPushButton" name="btnExporterStatsCommande">
-                       <property name="cursor">
-                        <cursorShape>PointingHandCursor</cursorShape>
-                       </property>
-                       <property name="text">
-                        <string>Exporter (PDF)</string>
-                       </property>
-                      </widget>
-                     </item>
-                    </layout>
-                   </item>
-                  </layout>
-                 </item>
+                    <item>
+                     <widget class="QPushButton" name="btnFermerStatsCommande">
+                      <property name="cursor">
+                       <cursorShape>PointingHandCursor</cursorShape>
+                      </property>
+                      <property name="text">
+                       <string>Fermer</string>
+                      </property>
+                     </widget>
+                    </item>
+                    <item>
+                     <widget class="QPushButton" name="btnExporterStatsCommande">
+                      <property name="cursor">
+                       <cursorShape>PointingHandCursor</cursorShape>
+                      </property>
+                      <property name="text">
+                       <string>Exporter (PDF)</string>
+                      </property>
+                     </widget>
+                    </item>
+                   </layout>
+                  </item>
                 </layout>
                </widget>
               </item>
