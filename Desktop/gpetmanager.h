@@ -10,6 +10,7 @@
 #include <QVector>
 #include <QDate>
 #include <QPixmap>
+#include <QBrush>
 #include <functional>
 #include <QAbstractItemModel>   // module Commandes : modèle du tableau, QModelIndex
 
@@ -23,6 +24,7 @@ class QPushButton;
 class QTimer;
 class QAbstractItemView;
 class QTableWidget;
+class QTableWidgetItem;
 class QLineEdit;
 class QComboBox;
 class QDateEdit;
@@ -124,6 +126,7 @@ private slots:
     void on_btnEnregistrerRdv_clicked();         // ajout ou modification selon le mode
     void on_btnAnnulerRdv_clicked();             // ferme le formulaire
     void on_btnExporterRdv_clicked();            // export PDF des détails
+    void on_btnFermerDetailsRdv_clicked();       // ferme le cadre des détails
     void on_btnStatsRdv_clicked();               // ouvre le panneau des statistiques
     void on_btnFermerStatsRdv_clicked();         // ferme le panneau des statistiques
     void on_btnExporterStatsRdv_clicked();       // export PDF des statistiques (figures comprises)
@@ -131,6 +134,14 @@ private slots:
     void on_txtRechercheRdv_textChanged(const QString &texte); // métier : recherche par ID
     void on_cmbStatutRdv_currentIndexChanged(int index);       // métier : filtre de statut
     void on_cmbTriRdv_currentIndexChanged(int index);          // métier : tri
+
+    // ---- MÉTIER AVANCÉ : calendrier dynamique (cases déplaçables) ----
+    void on_btnCalendrierRdv_clicked();          // ouvre le calendrier du mois
+    void on_btnFermerCalendrierRdv_clicked();
+    void on_btnMoisPrecedentRdv_clicked();
+    void on_btnMoisSuivantRdv_clicked();
+    void on_btnAujourdhuiRdv_clicked();
+    void on_tableCalendrierRdv_itemSelectionChanged();
 
     // =====================================================================
     // === MODULE COMMANDES ================================================
@@ -378,6 +389,25 @@ private:
     void viderDetailsRdv();
     void actionSurLigneRdv(int ligne, int action);   // 0 : crayon (modifier), 1 : poubelle (supprimer)
     void supprimerRdv(int id);
+
+    // ---- Métier avancé : calendrier dynamique ----
+    void configurerCalendrierRdv();              // colonnes, en-têtes, glisser-déposer
+    void afficherCalendrierRdv();                // remplit la grille du mois affiché
+    void deplacerRdvVers(int idRdv, const QDate &nouvelleDate);   // dépôt sur une case
+    void messageCalendrierRdv(const QString &texte, bool erreur = false);
+    QDate dateDeLaCase(int ligne, int colonne) const;             // case -> jour du mois
+    void survolerCaseCalendrierRdv(QTableWidgetItem *cible);      // case visée pendant le glissement
+
+    int m_anneeCalendrierRdv = 0;                // mois affiché par le calendrier
+    int m_moisCalendrierRdv = 0;
+    // Glissement d'un rendez-vous : piloté à la souris, sans QDrag
+    int m_rdvGlisseRdv = 0;                      // rendez-vous attrapé (0 = aucun)
+    QDate m_dateGlisseRdv;                       // sa date de départ
+    QPoint m_pressePosRdv;                       // où le bouton a été enfoncé
+    bool m_glisseEnCoursRdv = false;             // le seuil de déplacement est franchi
+    int m_ligneSurvoleeRdv = -1;                 // case actuellement visée
+    int m_colonneSurvoleeRdv = -1;
+    QBrush m_fondSurvoleRdv;                     // son fond d'origine, à restaurer
 
     // =====================================================================
     // === MODULE COMMANDES : attributs et méthodes privées ================

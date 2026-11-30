@@ -716,3 +716,141 @@ void CamembertRdv::dessiner(QPainter &p, const QRect &zone) const
         y += 24;
     }
 }
+
+/* ##################################################################
+ *  MÉTIER AVANCÉ : CALENDRIER DYNAMIQUE
+ *
+ *  Déplacer un rendez-vous, c'est le replanifier. Le glisser-déposer
+ *  n'est que le geste ; le métier, ce sont les contrôles qui décident
+ *  si le déplacement est accepté :
+ *
+ *      - on ne replanifie pas vers une date passée ;
+ *      - on ne replanifie pas un rendez-vous annulé ou terminé ;
+ *      - le nouveau créneau doit être libre, pour l'animal comme pour
+ *        l'employé (c'est creneauOccupe() qui le dit déjà).
+ *
+ *  Refusé, le rendez-vous reste où il était et l'application explique
+ *  pourquoi. Aucune nouvelle classe n'est créée : tout est ici.
+ * ################################################################## */
+
+QStringList Rendezvous::joursSemaine()
+{
+    // Semaine commençant le lundi, comme QDate::dayOfWeek() (1 = lundi)
+    return {"Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"};
+}
+
+QString Rendezvous::libelleMois(int annee, int mois)
+{
+    /* Écrit en C++ plutôt que par TO_CHAR(date, 'MONTH') : le résultat
+     * d'Oracle dépend de la langue de la session, celui-ci jamais. */
+    static const char *MOIS[12] = {"Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+                                   "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"};
+    if (mois < 1 || mois > 12)
+        return QString::number(annee);
+    return QString("%1 %2").arg(QString::fromUtf8(MOIS[mois - 1])).arg(annee);
+}
+
+bool Rendezvous::deplacable(const QString &statut)
+{
+    // Un rendez-vous annulé ou terminé appartient au passé : on n'y touche plus
+    return statut != QString::fromUtf8("Annulé") && statut != QString::fromUtf8("Terminé");
+}
+
+QVector<QVariantMap> Rendezvous::calendrierDuMois(int annee, int mois)
+{
+    QVector<QVariantMap> lignes;
+
+    const QDate premier(annee, mois, 1);
+    if (!premier.isValid())
+        return lignes;
+    const QDate dernier(annee, mois, premier.daysInMonth());
+
+    QSqlQuery q;
+    q.prepare("SELECT r.IDRDV, r.DATERDV, r.HEURE, r.STATUT, r.MOTIF, a.NOM "
+              "FROM RENDEZVOUS r LEFT JOIN ANIMAL a ON a.IDANIMAL = r.IDANIMAL "
+              "WHERE r.DATERDV >= :debut AND r.DATERDV <= :fin "
+              "ORDER BY r.DATERDV, r.HEURE, r.IDRDV");
+    q.bindValue(":debut", premier);
+    q.bindValue(":fin", dernier);
+    if (!q.exec())
+        return lignes;
+
+    while (q.next()) {
+        QVariantMap l;
+        l["id"] = q.value(0).toInt();
+        l["date"] = q.value(1).toDate();
+        l["heure"] = q.value(2).toString();
+        l["statut"] = q.value(3).toString();
+        l["motif"] = q.value(4).toString().trimmed();
+        const QString animal = q.value(5).toString().trimmed();
+        l["animal"] = animal;
+
+        // Ce qui tient dans une case : l'heure, puis l'animal (ou le motif)
+        const QString quoi = animal.isEmpty() ? l["motif"].toString() : animal;
+        l["libelle"] = quoi.isEmpty() ? l["heure"].toString()
+                                      : QString("%1  %2").arg(l["heure"].toString(), quoi);
+        lignes.append(l);
+    }
+    return lignes;
+}
+
+bool Rendezvous::replanifier(int idRdv, const QDate &nouvelleDate)
+{
+    m_erreur.clear();
+
+    if (!nouvelleDate.isValid()) {
+        m_erreur = "La date d'arrivée est invalide.";
+        return false;
+    }
+
+    // On relit le rendez-vous : on ne fait jamais confiance à ce que la fenêtre croit savoir
+    if (!charger(idRdv)) {
+        m_erreur = "Rendez-vous introuvable (il a peut-être été supprimé).";
+        return false;
+    }
+
+    if (date == nouvelleDate) {
+        m_erreur = "Le rendez-vous est déjà à cette date.";
+        return false;
+    }
+    if (!deplacable(statut)) {
+        m_erreur = QString("Ce rendez-vous est « %1 » : il ne peut plus être déplacé.").arg(statut);
+        return false;
+    }
+    if (nouvelleDate < QDate::currentDate()) {
+        m_erreur = "On ne peut pas déplacer un rendez-vous vers une date passée.";
+        return false;
+    }
+    if (nouvelleDate == QDate::currentDate()
+        && QTime::fromString(heure, "HH:mm") < QTime::currentTime()) {
+        m_erreur = QString("L'heure %1 est déjà passée aujourd'hui.").arg(heure);
+        return false;
+    }
+
+    /* Contrôle du conflit : on place l'objet à la date d'arrivée et on
+     * interroge creneauOccupe(), qui vérifie l'animal et l'employé. */
+    const QDate ancienne = date;
+    date = nouvelleDate;
+    if (creneauOccupe()) {
+        date = ancienne;                       // on remet l'objet dans son état d'origine
+        m_erreur = QString("Le créneau du %1 à %2 est déjà pris pour cet animal ou cet employé.")
+                       .arg(formaterDate(nouvelleDate), heure);
+        return false;
+    }
+
+    QSqlQuery q;
+    q.prepare("UPDATE RENDEZVOUS SET DATERDV = :date WHERE IDRDV = :id");
+    q.bindValue(":date", nouvelleDate);
+    q.bindValue(":id", idRdv);
+    if (!q.exec()) {
+        date = ancienne;
+        m_erreur = messageSql(q.lastError().text());
+        return false;
+    }
+    if (q.numRowsAffected() == 0) {
+        date = ancienne;
+        m_erreur = "Rendez-vous introuvable (il a peut-être été supprimé).";
+        return false;
+    }
+    return true;
+}
