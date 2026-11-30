@@ -57,6 +57,11 @@
 
 // --- Includes module Rendez-vous ---
 #include <QTimeEdit>
+#include <QDrag>
+#include <QMimeData>
+#include <QDropEvent>
+#include <QDragMoveEvent>
+#include <QApplication>
 
 // --- Includes module Animaux ---
 #include <QButtonGroup>
@@ -395,6 +400,7 @@ GPetManager::GPetManager(QWidget *parent)
 
     // ---------------- MODULE RENDEZ-VOUS : initialisation ----------------
     configurerPageRendezVous();
+    configurerCalendrierRdv();       // métier avancé : calendrier déplaçable
     fermerFormulaireRdv();           // le formulaire n'apparaît qu'après « + Ajouter »
     viderDetailsRdv();               // les détails n'apparaissent qu'au clic sur un rendez-vous
     rafraichirRdv();                 // Read : affichage de la liste au lancement
@@ -429,6 +435,66 @@ bool GPetManager::eventFilter(QObject *objet, QEvent *evenement)
     if (evenement->type() == QEvent::Resize
         && objet == ui->widgetCamembertStock)
         dessinerGraphiques();
+
+    /* ---- Métier avancé Rendez-vous : glisser-déposer du calendrier ----
+     * On suit le bouton de la souris du clic jusqu'au relâchement :
+     * presser sur une case prend le rendez-vous, bouger au-delà du seuil
+     * commence le glissement, relâcher sur un autre jour déclenche la
+     * replanification. La fenêtre ne décide de rien : elle appelle
+     * Rendezvous::replanifier() et affiche la réponse. */
+    if (objet == ui->tableCalendrierRdv->viewport()) {
+        QTableWidget *grille = ui->tableCalendrierRdv;
+
+        if (evenement->type() == QEvent::MouseButtonPress) {
+            const auto *me = static_cast<QMouseEvent *>(evenement);
+            QTableWidgetItem *cellule = grille->itemAt(me->pos());
+            const bool deplacable = cellule && cellule->data(Qt::UserRole + 2).toBool();
+            m_rdvGlisseRdv = deplacable ? cellule->data(Qt::UserRole).toInt() : 0;
+            m_dateGlisseRdv = cellule ? cellule->data(Qt::UserRole + 1).toDate() : QDate();
+            m_pressePosRdv = me->pos();
+            m_glisseEnCoursRdv = false;
+            return false;                       // le clic sélectionne la case normalement
+        }
+
+        if (evenement->type() == QEvent::MouseMove) {
+            const auto *me = static_cast<QMouseEvent *>(evenement);
+            if (!(me->buttons() & Qt::LeftButton) || m_rdvGlisseRdv <= 0)
+                return false;
+            if (!m_glisseEnCoursRdv
+                && (me->pos() - m_pressePosRdv).manhattanLength() < QApplication::startDragDistance())
+                return false;                   // simple tremblement de la main : ce n'est pas un glissement
+
+            if (!m_glisseEnCoursRdv) {
+                m_glisseEnCoursRdv = true;
+                grille->viewport()->setCursor(Qt::ClosedHandCursor);
+            }
+            survolerCaseCalendrierRdv(grille->itemAt(me->pos()));
+            return true;                        // on empêche la sélection de suivre la souris
+        }
+
+        if (evenement->type() == QEvent::MouseButtonRelease && m_glisseEnCoursRdv) {
+            const auto *me = static_cast<QMouseEvent *>(evenement);
+            QTableWidgetItem *cible = grille->itemAt(me->pos());
+            const QDate arrivee = cible ? cible->data(Qt::UserRole + 1).toDate() : QDate();
+            const int id = m_rdvGlisseRdv;
+
+            survolerCaseCalendrierRdv(nullptr);          // on rend son fond à la case visée
+            grille->viewport()->unsetCursor();
+            m_glisseEnCoursRdv = false;
+            m_rdvGlisseRdv = 0;
+
+            if (!arrivee.isValid())
+                messageCalendrierRdv(QString::fromUtf8("Déposez le rendez-vous sur un jour du mois."),
+                                     true);
+            else if (arrivee == m_dateGlisseRdv)
+                messageCalendrierRdv(QString());         // reposé où il était : rien à dire
+            else
+                /* Différé : on ne reconstruit pas la grille pendant que Qt
+                 * traite encore l'événement de la souris. */
+                QTimer::singleShot(0, this, [this, id, arrivee]() { deplacerRdvVers(id, arrivee); });
+            return true;
+        }
+    }
 
     if (evenement->type() == QEvent::MouseButtonPress) {
         int k = -1;
@@ -3424,6 +3490,15 @@ void GPetManager::supprimerRdv(int id)
 /* ------------------------------------------------------------------
  *  Bouton « Exporter » : PDF des détails du rendez-vous affiché
  * ------------------------------------------------------------------ */
+/* Bouton « Fermer » du cadre des détails : il sert aussi bien quand le
+ * rendez-vous a été ouvert depuis la liste que depuis le calendrier. */
+void GPetManager::on_btnFermerDetailsRdv_clicked()
+{
+    viderDetailsRdv();
+    ui->tableRdv->clearSelection();
+    ui->tableCalendrierRdv->clearSelection();
+}
+
 void GPetManager::on_btnExporterRdv_clicked()
 {
     if (m_detailsRdv.getId() <= 0) {
@@ -3664,6 +3739,282 @@ void GPetManager::exporterStatistiquesRdv()
     fichier.close();
     QMessageBox::information(this, "Succès", "Statistiques exportées avec succès.");
     QDesktopServices::openUrl(QUrl::fromLocalFile(chemin));
+}
+
+/* ##################################################################
+ *  MÉTIER AVANCÉ : CALENDRIER DYNAMIQUE — la vue
+ *
+ *  Le tableau est une grille de sept colonnes (lundi à dimanche). Chaque
+ *  case porte un jour et les rendez-vous de ce jour. L'utilisateur attrape
+ *  une case et la dépose sur un autre jour : c'est une replanification.
+ *
+ *  Aucune classe n'est créée pour cela. Le glisser-déposer est celui de
+ *  Qt, et le dépôt est intercepté par eventFilter(), qui existait déjà.
+ *  Toute la décision appartient à Rendezvous::replanifier().
+ * ################################################################## */
+
+// Couleur de fond d'une case selon le statut du rendez-vous qu'elle porte
+static QColor fondCaseCalendrierRdv(const QString &statut)
+{
+    if (statut == QString::fromUtf8("En attente")) return QColor("#FFF4E5");
+    if (statut == QString::fromUtf8("Annulé"))     return QColor("#FDECEF");
+    if (statut == QString::fromUtf8("Terminé"))    return QColor("#F1F5F9");
+    return QColor("#E8F7F0");                                   // Confirmé
+}
+
+void GPetManager::configurerCalendrierRdv()
+{
+    QTableWidget *t = ui->tableCalendrierRdv;
+
+    t->setColumnCount(7);
+    t->setHorizontalHeaderLabels(Rendezvous::joursSemaine());
+    t->horizontalHeader()->setHighlightSections(false);
+    t->horizontalHeader()->setDefaultAlignment(Qt::AlignCenter);
+    t->horizontalHeader()->setFixedHeight(38);
+    t->setRowCount(6);                                   // six semaines couvrent tous les mois
+    t->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    t->verticalHeader()->setVisible(false);
+    t->setSelectionMode(QAbstractItemView::SingleSelection);
+    t->setSelectionBehavior(QAbstractItemView::SelectItems);
+    t->setFocusPolicy(Qt::NoFocus);
+    for (int l = 0; l < 6; ++l)
+        t->setRowHeight(l, 58);
+
+    /* L'apparence vient de la feuille de style de la page (comme tableRdv),
+     * et non d'un setStyleSheet ici : sans quoi le tableau du calendrier
+     * jurerait avec le reste du module. Seul le fond du viewport reste à
+     * forcer, sinon le thème sombre de Windows traverse les cases. */
+    t->viewport()->setAutoFillBackground(false);
+
+    /* Glisser-déposer piloté à la main, dans eventFilter() : on suit le
+     * bouton de la souris du clic jusqu'au relâchement. Le QDrag de Qt
+     * dépendait de trop de réglages invisibles (drapeaux des cellules,
+     * configuration du viewport, ordre des appels) pour être fiable ici.
+     * La décision, elle, reste à Rendezvous::replanifier(). */
+    t->viewport()->installEventFilter(this);
+    t->viewport()->setMouseTracking(true);
+
+    m_anneeCalendrierRdv = QDate::currentDate().year();
+    m_moisCalendrierRdv = QDate::currentDate().month();
+}
+
+/* Case (ligne, colonne) -> date, ou date invalide si la case est vide.
+ * La première case de la grille est le lundi de la semaine du 1er du mois. */
+QDate GPetManager::dateDeLaCase(int ligne, int colonne) const
+{
+    if (ligne < 0 || colonne < 0 || m_moisCalendrierRdv < 1)
+        return QDate();
+
+    const QDate premier(m_anneeCalendrierRdv, m_moisCalendrierRdv, 1);
+    if (!premier.isValid())
+        return QDate();
+
+    const int decalage = premier.dayOfWeek() - 1;        // lundi = 0 ... dimanche = 6
+    const int jour = ligne * 7 + colonne - decalage + 1;
+    if (jour < 1 || jour > premier.daysInMonth())
+        return QDate();                                   // case hors du mois
+    return QDate(m_anneeCalendrierRdv, m_moisCalendrierRdv, jour);
+}
+
+void GPetManager::messageCalendrierRdv(const QString &texte, bool erreur)
+{
+    static const QString legende =
+        QString::fromUtf8("Attrapez un rendez-vous et déposez-le sur un autre jour pour le "
+                          "replanifier. L'heure ne change pas.");
+    if (texte.isEmpty()) {
+        ui->lblInfoCalendrierRdv->setText(
+            QString::fromUtf8("<span style=\"color:#6B7280\">%1</span>").arg(legende));
+        return;
+    }
+    ui->lblInfoCalendrierRdv->setText(
+        QString::fromUtf8("<b style=\"color:%1\">%2</b><br>"
+                          "<span style=\"color:#6B7280\">%3</span>")
+            .arg(erreur ? "#B91C1C" : "#1F6F6B", texte, legende));
+}
+
+void GPetManager::afficherCalendrierRdv()
+{
+    QTableWidget *t = ui->tableCalendrierRdv;
+    const QVector<QVariantMap> rdv =
+        Rendezvous::calendrierDuMois(m_anneeCalendrierRdv, m_moisCalendrierRdv);
+
+    ui->lblMoisRdv->setText(
+        QString::fromUtf8("<b style=\"font-size:15px\">%1</b>")
+            .arg(Rendezvous::libelleMois(m_anneeCalendrierRdv, m_moisCalendrierRdv)));
+
+    // Les rendez-vous regroupés par jour du mois
+    QMap<int, QStringList> textes;
+    QMap<int, QString> statuts;
+    QMap<int, int> premierId;
+    for (const QVariantMap &l : rdv) {
+        const QDate d = l.value("date").toDate();
+        if (!d.isValid())
+            continue;
+        const int jour = d.day();
+        textes[jour] << l.value("libelle").toString();
+        if (!premierId.contains(jour)) {
+            premierId[jour] = l.value("id").toInt();
+            statuts[jour] = l.value("statut").toString();
+        }
+    }
+
+    const QDate aujourdhui = QDate::currentDate();
+    m_ligneSurvoleeRdv = -1;              // les anciennes cellules vont disparaître
+    m_colonneSurvoleeRdv = -1;
+    t->clearContents();
+
+    for (int ligne = 0; ligne < t->rowCount(); ++ligne) {
+        for (int colonne = 0; colonne < 7; ++colonne) {
+            const QDate d = dateDeLaCase(ligne, colonne);
+            QTableWidgetItem *cellule = new QTableWidgetItem;
+
+            if (!d.isValid()) {                            // case hors du mois : inerte
+                cellule->setFlags(Qt::NoItemFlags);
+                cellule->setBackground(QColor("#FAFAFA"));
+                t->setItem(ligne, colonne, cellule);
+                continue;
+            }
+
+            const int jour = d.day();
+            const QStringList liste = textes.value(jour);
+            QString texte = QString::number(jour);
+            if (!liste.isEmpty()) {
+                texte += "\n" + liste.first();
+                if (liste.size() > 1)
+                    texte += QString::fromUtf8("\n+ %1 autre(s)").arg(liste.size() - 1);
+            }
+            cellule->setText(texte);
+            cellule->setTextAlignment(Qt::AlignLeft | Qt::AlignTop);
+
+            /* L'identifiant du rendez-vous voyage avec la case : c'est lui
+             * qu'on retrouvera au dépôt. Un jour sans rendez-vous n'est pas
+             * déplaçable, mais il peut recevoir. */
+            const int id = premierId.value(jour, 0);
+            cellule->setData(Qt::UserRole, id);
+            cellule->setData(Qt::UserRole + 1, d);
+
+            cellule->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            // Déplaçable ? C'est le métier qui le dit, pas l'affichage
+            cellule->setData(Qt::UserRole + 2,
+                             id > 0 && Rendezvous::deplacable(statuts.value(jour)));
+
+            cellule->setBackground(id > 0 ? fondCaseCalendrierRdv(statuts.value(jour))
+                                          : QColor("#FFFFFF"));
+            if (d == aujourdhui) {
+                QFont f = cellule->font();
+                f.setBold(true);
+                cellule->setFont(f);
+                cellule->setForeground(QColor("#1F6F6B"));
+            }
+            if (!liste.isEmpty())
+                cellule->setToolTip(liste.join("\n"));
+
+            t->setItem(ligne, colonne, cellule);
+        }
+    }
+    messageCalendrierRdv(QString());
+}
+
+/* Met en évidence la case sous le curseur pendant le glissement, et
+ * restaure le fond de la précédente. Sans ce repère visuel, l'utilisateur
+ * ne sait pas où il va déposer. */
+void GPetManager::survolerCaseCalendrierRdv(QTableWidgetItem *cible)
+{
+    QTableWidget *t = ui->tableCalendrierRdv;
+
+    if (m_ligneSurvoleeRdv >= 0) {
+        if (QTableWidgetItem *ancien = t->item(m_ligneSurvoleeRdv, m_colonneSurvoleeRdv))
+            ancien->setBackground(m_fondSurvoleRdv);
+        m_ligneSurvoleeRdv = -1;
+        m_colonneSurvoleeRdv = -1;
+    }
+    if (!cible)
+        return;
+
+    const QDate d = cible->data(Qt::UserRole + 1).toDate();
+    if (!d.isValid())
+        return;                                  // case hors du mois : rien à viser
+
+    m_ligneSurvoleeRdv = cible->row();
+    m_colonneSurvoleeRdv = cible->column();
+    m_fondSurvoleRdv = cible->background();
+    cible->setBackground(QColor("#BFE3DB"));
+
+    messageCalendrierRdv(QString::fromUtf8("Déposer le %1 sur le %2 ?")
+                             .arg(Rendezvous::formaterId(m_rdvGlisseRdv),
+                                  Rendezvous::formaterDate(d)));
+}
+
+void GPetManager::on_btnCalendrierRdv_clicked()
+{
+    fermerFormulaireRdv();
+    ui->frameStatsRdv->setVisible(false);          // un seul panneau à la fois
+    ui->frameDetailsRdv->setVisible(false);
+    ui->tableRdv->setVisible(false);               // le calendrier prend toute la largeur
+    afficherCalendrierRdv();
+    ui->frameCalendrierRdv->setVisible(true);
+}
+
+void GPetManager::on_btnFermerCalendrierRdv_clicked()
+{
+    ui->frameCalendrierRdv->setVisible(false);
+    ui->tableRdv->setVisible(true);
+}
+
+void GPetManager::on_btnMoisPrecedentRdv_clicked()
+{
+    const QDate d = QDate(m_anneeCalendrierRdv, m_moisCalendrierRdv, 1).addMonths(-1);
+    m_anneeCalendrierRdv = d.year();
+    m_moisCalendrierRdv = d.month();
+    afficherCalendrierRdv();
+}
+
+void GPetManager::on_btnMoisSuivantRdv_clicked()
+{
+    const QDate d = QDate(m_anneeCalendrierRdv, m_moisCalendrierRdv, 1).addMonths(1);
+    m_anneeCalendrierRdv = d.year();
+    m_moisCalendrierRdv = d.month();
+    afficherCalendrierRdv();
+}
+
+void GPetManager::on_btnAujourdhuiRdv_clicked()
+{
+    m_anneeCalendrierRdv = QDate::currentDate().year();
+    m_moisCalendrierRdv = QDate::currentDate().month();
+    afficherCalendrierRdv();
+}
+
+// Cliquer sur une case affiche les détails du rendez-vous qu'elle porte
+void GPetManager::on_tableCalendrierRdv_itemSelectionChanged()
+{
+    QTableWidgetItem *cellule = ui->tableCalendrierRdv->currentItem();
+    if (!cellule)
+        return;
+    const int id = cellule->data(Qt::UserRole).toInt();
+    if (id > 0)
+        afficherDetailsRdv(id);
+}
+
+/* Le dépôt : on demande à la classe Rendezvous si le déplacement est
+ * licite. La fenêtre n'applique aucune règle, elle affiche la réponse. */
+void GPetManager::deplacerRdvVers(int idRdv, const QDate &nouvelleDate)
+{
+    if (idRdv <= 0 || !nouvelleDate.isValid())
+        return;
+
+    if (!r.replanifier(idRdv, nouvelleDate)) {
+        messageCalendrierRdv(r.erreur(), true);        // refusé : rien n'a bougé en base
+        afficherCalendrierRdv();                       // la case revient à sa place
+        return;
+    }
+
+    rafraichirRdv();                                   // le tableau suit
+    afficherCalendrierRdv();
+    if (ui->frameDetailsRdv->isVisible() && m_detailsRdv.getId() == idRdv)
+        afficherDetailsRdv(idRdv);
+    messageCalendrierRdv(QString::fromUtf8("Rendez-vous %1 replanifié au %2.")
+                             .arg(Rendezvous::formaterId(idRdv),
+                                  Rendezvous::formaterDate(nouvelleDate)));
 }
 
 // =====================================================================

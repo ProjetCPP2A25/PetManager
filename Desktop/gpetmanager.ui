@@ -759,10 +759,38 @@ QPushButton#btnAjouterRdv, QPushButton#btnStatsRdv, QPushButton#btnEnregistrerRd
 QPushButton#btnAjouterRdv:hover, QPushButton#btnEnregistrerRdv:hover,
 QPushButton#btnExporterRdv:hover, QPushButton#btnStatsRdv:hover,
     QPushButton#btnExporterStatsRdv:hover { background: #1F6F6B; }
-QPushButton#btnAnnulerRdv, QPushButton#btnFermerStatsRdv {
+QPushButton#btnAnnulerRdv, QPushButton#btnFermerStatsRdv,
+QPushButton#btnCalendrierRdv, QPushButton#btnFermerCalendrierRdv,
+QPushButton#btnFermerDetailsRdv {
     background: white; color: #2A8C86; border: 1px solid #2A8C86; border-radius: 8px;
     font-weight: bold; font-size: 13px; }
-QPushButton#btnAnnulerRdv:hover, QPushButton#btnFermerStatsRdv:hover { background: #E6F2F1; }
+QPushButton#btnAnnulerRdv:hover, QPushButton#btnFermerStatsRdv:hover,
+QPushButton#btnCalendrierRdv:hover, QPushButton#btnFermerCalendrierRdv:hover,
+QPushButton#btnFermerDetailsRdv:hover { background: #E6F2F1; }
+
+/* calendrier : navigation entre les mois, plus discrete que les actions */
+QPushButton#btnMoisPrecedentRdv, QPushButton#btnMoisSuivantRdv, QPushButton#btnAujourdhuiRdv {
+    background: #F4F8F8; color: #2A8C86; border: 1px solid #D5E0E0; border-radius: 8px;
+    font-weight: bold; font-size: 13px; padding: 0 12px; }
+QPushButton#btnMoisPrecedentRdv:hover, QPushButton#btnMoisSuivantRdv:hover,
+QPushButton#btnAujourdhuiRdv:hover { background: #E6F2F1; border: 1px solid #2A8C86; }
+
+/* calendrier : le cadre et ses textes, alignes sur les autres panneaux */
+QFrame#frameCalendrierRdv {
+    background: white; border: 1px solid #E0E8E8; border-radius: 10px; }
+QLabel#lblMoisRdv { color: #17363A; font-size: 15px; font-weight: bold; }
+QLabel#lblInfoCalendrierRdv { color: #6B8080; font-size: 12px; }
+
+/* calendrier : meme tableau que la liste des rendez-vous */
+QTableWidget#tableCalendrierRdv {
+    background: white; color: #1E3A3A; font-size: 12px; border: 1px solid #E0E8E8;
+    border-radius: 10px; gridline-color: #EDF2F2;
+    selection-background-color: #D6ECE9; selection-color: #17363A; }
+QTableWidget#tableCalendrierRdv::item { padding: 4px; }
+QTableWidget#tableCalendrierRdv QHeaderView::section {
+    background: white; color: #17363A; font-weight: bold; padding: 9px 8px;
+    border: none; border-bottom: 1px solid #E0E8E8; }
+QTableWidget#tableCalendrierRdv QTableCornerButton::section { background: white; border: none; }
 
 /* tableau */
 QTableView#tableRdv {
@@ -866,6 +894,22 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
              </spacer>
             </item>
             <item>
+             <widget class="QPushButton" name="btnCalendrierRdv">
+              <property name="minimumSize">
+               <size>
+                <width>150</width>
+                <height>38</height>
+               </size>
+              </property>
+              <property name="cursor">
+               <cursorShape>PointingHandCursor</cursorShape>
+              </property>
+              <property name="text">
+               <string>Calendrier</string>
+              </property>
+             </widget>
+            </item>
+            <item>
              <widget class="QPushButton" name="btnStatsRdv">
               <property name="minimumSize">
                <size>
@@ -953,6 +997,138 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                 <attribute name="verticalHeaderVisible">
                  <bool>false</bool>
                 </attribute>
+               </widget>
+              </item>
+              <item>
+               <widget class="QFrame" name="frameCalendrierRdv">
+                <property name="visible">
+                 <bool>false</bool>
+                </property>
+                <layout class="QVBoxLayout" name="layoutFrameCalendrierRdv">
+                 <property name="spacing"><number>12</number></property>
+                 <property name="leftMargin"><number>18</number></property>
+                 <property name="topMargin"><number>14</number></property>
+                 <property name="rightMargin"><number>18</number></property>
+                 <property name="bottomMargin"><number>14</number></property>
+                 <item>
+                  <layout class="QHBoxLayout" name="layoutEnteteCalendrierRdv">
+                   <property name="spacing"><number>10</number></property>
+                 <item>
+                  <widget class="QPushButton" name="btnMoisPrecedentRdv">
+                   <property name="minimumSize">
+                    <size><width>44</width><height>34</height></size>
+                   </property>
+                   <property name="cursor">
+                    <cursorShape>PointingHandCursor</cursorShape>
+                   </property>
+                   <property name="text">
+                    <string>&lt;</string>
+                   </property>
+                  </widget>
+                 </item>
+                   <item>
+                    <widget class="QLabel" name="lblMoisRdv">
+                     <property name="minimumSize">
+                      <size><width>190</width><height>0</height></size>
+                     </property>
+                     <property name="alignment">
+                      <set>Qt::AlignmentFlag::AlignCenter</set>
+                     </property>
+                     <property name="text">
+                      <string/>
+                     </property>
+                    </widget>
+                   </item>
+                 <item>
+                  <widget class="QPushButton" name="btnMoisSuivantRdv">
+                   <property name="minimumSize">
+                    <size><width>44</width><height>34</height></size>
+                   </property>
+                   <property name="cursor">
+                    <cursorShape>PointingHandCursor</cursorShape>
+                   </property>
+                   <property name="text">
+                    <string>&gt;</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QPushButton" name="btnAujourdhuiRdv">
+                   <property name="minimumSize">
+                    <size><width>120</width><height>34</height></size>
+                   </property>
+                   <property name="cursor">
+                    <cursorShape>PointingHandCursor</cursorShape>
+                   </property>
+                   <property name="text">
+                    <string>Aujourd'hui</string>
+                   </property>
+                  </widget>
+                 </item>
+                   <item>
+                    <spacer name="spacerCalendrierRdv">
+                     <property name="orientation">
+                      <enum>Qt::Orientation::Horizontal</enum>
+                     </property>
+                     <property name="sizeHint" stdset="0">
+                      <size><width>40</width><height>20</height></size>
+                     </property>
+                    </spacer>
+                   </item>
+                 <item>
+                  <widget class="QPushButton" name="btnFermerCalendrierRdv">
+                   <property name="minimumSize">
+                    <size><width>110</width><height>34</height></size>
+                   </property>
+                   <property name="cursor">
+                    <cursorShape>PointingHandCursor</cursorShape>
+                   </property>
+                   <property name="text">
+                    <string>Fermer</string>
+                   </property>
+                  </widget>
+                 </item>
+                  </layout>
+                 </item>
+                 <item>
+                  <widget class="QTableWidget" name="tableCalendrierRdv">
+                   <property name="minimumSize">
+                    <size><width>0</width><height>380</height></size>
+                   </property>
+                   <property name="editTriggers">
+                    <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
+                   </property>
+                   <property name="selectionMode">
+                    <enum>QAbstractItemView::SelectionMode::SingleSelection</enum>
+                   </property>
+                   <property name="showGrid">
+                    <bool>true</bool>
+                   </property>
+                   <property name="wordWrap">
+                    <bool>true</bool>
+                   </property>
+                   <attribute name="verticalHeaderVisible">
+                    <bool>false</bool>
+                   </attribute>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="lblInfoCalendrierRdv">
+                   <property name="minimumSize">
+                    <size><width>0</width><height>42</height></size>
+                   </property>
+                   <property name="textFormat">
+                    <enum>Qt::TextFormat::RichText</enum>
+                   </property>
+                   <property name="wordWrap">
+                    <bool>true</bool>
+                   </property>
+                   <property name="text">
+                    <string/>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
                </widget>
               </item>
               <item>
@@ -1170,6 +1346,22 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                       </size>
                      </property>
                     </spacer>
+                   </item>
+                   <item row="4" column="5">
+                    <widget class="QPushButton" name="btnFermerDetailsRdv">
+                     <property name="maximumSize">
+                      <size>
+                       <width>130</width>
+                       <height>36</height>
+                      </size>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>Fermer</string>
+                     </property>
+                    </widget>
                    </item>
                    <item row="4" column="3" colspan="2">
                     <widget class="QPushButton" name="btnExporterRdv">

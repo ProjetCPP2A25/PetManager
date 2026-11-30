@@ -131,6 +131,34 @@ public:
 
     // ---- Métier : statistiques (jours, heures, motifs) ----
     static StatistiquesRendezvous statistiques();
+
+    /* ==================================================================
+     *  MÉTIER AVANCÉ : CALENDRIER DYNAMIQUE
+     *
+     *  Le calendrier n'est pas un affichage : c'est un outil de
+     *  replanification. L'utilisateur attrape un rendez-vous et le dépose
+     *  sur un autre jour ; l'application vérifie alors que le déplacement
+     *  est licite avant de l'enregistrer.
+     *
+     *  Aucune nouvelle classe : les méthodes ne renvoient que des
+     *  conteneurs Qt standard, et la fenêtre se contente d'afficher.
+     * ================================================================== */
+    // Un élément par rendez-vous du mois.
+    // Clés : id, date, heure, statut, motif, animal, libelle
+    static QVector<QVariantMap> calendrierDuMois(int annee, int mois);
+
+    // « Novembre 2026 », sans dépendre de la langue de la session Oracle
+    static QString libelleMois(int annee, int mois);
+    static QStringList joursSemaine();           // Lun, Mar, ... Dim
+
+    /* Déplace un rendez-vous vers un autre jour (l'heure ne change pas).
+     * Renvoie false et renseigne erreur() si le déplacement est refusé :
+     * date passée, rendez-vous clos, ou créneau déjà pris. */
+    bool replanifier(int idRdv, const QDate &nouvelleDate);
+
+    /* Vrai si ce rendez-vous peut être déplacé (ni annulé, ni terminé).
+     * La fenêtre s'en sert pour interdire le glissement à la source. */
+    static bool deplacable(const QString &statut);
 };
 
 // =====================================================================
