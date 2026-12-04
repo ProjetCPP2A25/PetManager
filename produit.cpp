@@ -50,7 +50,7 @@ static QString messageErreur(const QSqlError &e)
     if (brut.contains("ORA-00001")) return "Cet identifiant ou ce nom de produit existe déjà.";
     if (brut.contains("ORA-02290")) return "Une valeur ne respecte pas les règles de la base "
                                            "(catégorie, quantité ≥ 0, seuil ≥ 0, prix > 0, statut).";
-    if (brut.contains("ORA-02292")) return "Ce produit est encore utilisé par une autre table : "
+    if (brut.contains("ORA-02292")) return "Ce produit est encore référencé dans une autre table : "
                                            "il ne peut pas être supprimé.";
     if (brut.contains("ORA-02291")) return "La valeur de clé étrangère n'existe pas dans la table liée.";
     if (brut.contains("ORA-01400")) return "Un champ obligatoire est vide.";
@@ -263,25 +263,13 @@ bool Produit::retirerQuantite(int id, int quantiteRetiree)
 
     const int nouvelleQuantite = p.getQuantite() - quantiteRetiree;
 
-    // Les deux requêtes forment une seule opération (transaction) :
-    // mise à jour du stock + enregistrement de la consommation du jour
-    QSqlDatabase db = QSqlDatabase::database();
-    db.transaction();
-
     QSqlQuery query;
     query.prepare("UPDATE STOCK SET QUANTITE = :quantite, STATUT = :statut WHERE IDPRODUIT = :id");
     query.bindValue(":quantite", nouvelleQuantite);
     query.bindValue(":statut", calculerStatut(nouvelleQuantite, p.getSeuilMin(), p.getDateExpiration()));
     query.bindValue(":id", id);
 
-    QSqlQuery conso;
-    conso.prepare("INSERT INTO CONSOMMATION (IDPRODUIT, QUANTITE, DATECONSO) VALUES (:id, :quantite, SYSDATE)");
-    conso.bindValue(":id", id);
-    conso.bindValue(":quantite", quantiteRetiree);
-
-    if (!query.exec()) { erreur = messageErreur(query.lastError()); db.rollback(); return false; }
-    if (!conso.exec()) { erreur = messageErreur(conso.lastError()); db.rollback(); return false; }
-    db.commit();
+    if (!query.exec()) { erreur = messageErreur(query.lastError()); return false; }
     return true;
 }
 
@@ -381,6 +369,26 @@ QMap<QString, int> Produit::repartitionParCategorie()
     return resultat;
 }
 
+// Fournisseur de chaque produit (la table LIGNE_CMD n'existe plus dans la base commune) :
+// le fournisseur d'un produit est le fournisseur ACTIF dont le TYPEPRODUIT correspond
+// à la CATEGORIE du produit (Alimentation / Médicament / Équipement).
+// S'il y en a plusieurs pour une catégorie, le plus ancien (plus petit IDFOURNISSEUR) est retenu.
+// Résultat : IDPRODUIT -> nom du fournisseur
+QMap<int, QString> Produit::fournisseurParProduit()
+{
+    QMap<int, QString> resultat;
+    QSqlQuery query;
+    query.prepare("SELECT s.IDPRODUIT, f.NOM "
+                  "FROM STOCK s "
+                  "JOIN FOURNISSEUR f ON UPPER(f.TYPEPRODUIT) = UPPER(s.CATEGORIE) "
+                  "WHERE UPPER(NVL(f.STATUT, 'ACTIF')) NOT LIKE 'INACT%' "
+                  "ORDER BY s.IDPRODUIT, f.IDFOURNISSEUR DESC");
+    if (query.exec())
+        while (query.next())   // le plus petit IDFOURNISSEUR écrase les autres (tri décroissant)
+            resultat[query.value(0).toInt()] = query.value(1).toString();
+    return resultat;
+}
+
 QList<Produit> Produit::listeTous()
 {
     QList<Produit> liste;
@@ -424,42 +432,6 @@ QList<Produit> Produit::catalogueDisponible()
         while (query.next())
             liste.append(depuisRequete(query));
     return liste;
-}
-
-// =====================================================================
-//     GRAPHIQUE : évolution de la consommation (table CONSOMMATION)
-// =====================================================================
-
-// Quantité consommée par jour pour un produit, depuis la date « debut »
-QMap<QDate, int> Produit::consommationParJour(int id, const QDate &debut)
-{
-    QMap<QDate, int> resultat;
-    QSqlQuery query;
-    query.prepare("SELECT TO_CHAR(DATECONSO, 'YYYY-MM-DD'), SUM(QUANTITE) FROM CONSOMMATION "
-                  "WHERE IDPRODUIT = :id AND DATECONSO >= TO_DATE(:debut, 'YYYY-MM-DD') "
-                  "GROUP BY TO_CHAR(DATECONSO, 'YYYY-MM-DD')");
-    query.bindValue(":id", id);
-    query.bindValue(":debut", debut.toString("yyyy-MM-dd"));
-    if (query.exec())
-        while (query.next())
-            resultat[QDate::fromString(query.value(0).toString(), "yyyy-MM-dd")] = query.value(1).toInt();
-    return resultat;
-}
-
-// Les « nombre » produits les plus consommés depuis « debut » : (ID, nom)
-QList<QPair<int, QString>> Produit::produitsLesPlusConsommes(const QDate &debut, int nombre)
-{
-    QList<QPair<int, QString>> resultat;
-    QSqlQuery query;
-    query.prepare("SELECT c.IDPRODUIT, s.NOM, SUM(c.QUANTITE) AS TOTAL "
-                  "FROM CONSOMMATION c JOIN STOCK s ON s.IDPRODUIT = c.IDPRODUIT "
-                  "WHERE c.DATECONSO >= TO_DATE(:debut, 'YYYY-MM-DD') "
-                  "GROUP BY c.IDPRODUIT, s.NOM ORDER BY TOTAL DESC");
-    query.bindValue(":debut", debut.toString("yyyy-MM-dd"));
-    if (query.exec())
-        while (query.next() && resultat.size() < nombre)
-            resultat.append(qMakePair(query.value(0).toInt(), query.value(1).toString()));
-    return resultat;
 }
 
 // #####################################################################
@@ -804,12 +776,12 @@ QString Produit::numeroCommande()
     return "CMD-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmm");
 }
 
-// Mise en page : en-tête, un bloc par catégorie, sous-totaux, total général, signatures.
-// (Le module Stock ne dépend que de la table STOCK : regroupement par catégorie.)
+// Mise en page : en-tête, un bloc par fournisseur, sous-totaux, total général, signatures.
 // Colonnes : A Réf. | B Produit | C Catégorie | D Emplacement | E Stock |
 //            F Seuil | G Qté à commander | H Prix unitaire | I Montant
 bool Produit::genererFicheCommande(const QString &chemin, const QList<Produit> &produits,
-                                   int facteur, const QString &numero, QString &erreurFiche)
+                                   const QMap<int, QString> &fournisseurs, int facteur,
+                                   const QString &numero, QString &erreurFiche)
 {
     if (produits.isEmpty()) {
         erreurFiche = "Aucun produit n'a atteint son seuil minimal.";
@@ -854,22 +826,25 @@ bool Produit::genererFicheCommande(const QString &chemin, const QList<Produit> &
     xl.hauteurs[ligne] = 30;
     ++ligne;
 
-    // Regroupement par catégorie (ordre de la liste des catégories)
-    std::map<std::string, std::vector<Produit>> parCategorie;
+    // Regroupement par fournisseur (ordre alphabétique, « non renseigné » à la fin)
+    std::map<std::string, std::vector<Produit>> parFournisseur;
     for (const Produit &p : produits)
-        parCategorie[p.getCategorie().toStdString()].push_back(p);
+        parFournisseur[fournisseurs.value(p.getIdProduit()).toStdString()].push_back(p);
     std::vector<std::string> ordre;
-    for (const QString &cat : categories())
-        if (parCategorie.count(cat.toStdString())) ordre.push_back(cat.toStdString());
-    for (const auto &g : parCategorie)   // catégorie éventuelle hors liste
-        if (std::find(ordre.begin(), ordre.end(), g.first) == ordre.end()) ordre.push_back(g.first);
+    for (const auto &g : parFournisseur) ordre.push_back(g.first);
+    std::stable_sort(ordre.begin(), ordre.end(), [](const std::string &a, const std::string &b) {
+        const bool aVide = a.empty(), bVide = b.empty();
+        if (aVide != bVide) return bVide;
+        return a < b;
+    });
 
     std::vector<std::string> sousTotaux;
     double totalGeneral = 0;
     int totalQuantites = 0;
-    for (const std::string &nomCategorie : ordre) {
-        const std::vector<Produit> &groupe = parCategorie[nomCategorie];
-        xlTexte(xl, ligne, 1, "Catégorie : " + nomCategorie, Section);
+    for (const std::string &nomFournisseur : ordre) {
+        const std::vector<Produit> &groupe = parFournisseur[nomFournisseur];
+        xlTexte(xl, ligne, 1, "Fournisseur : " + (nomFournisseur.empty() ? std::string("non renseigné")
+                                                                         : nomFournisseur), Section);
         xlFusionner(xl, ligne, 1, ligne, derniereColonne, Section);
         xl.hauteurs[ligne] = 22;
         ++ligne;
@@ -893,7 +868,8 @@ bool Produit::genererFicheCommande(const QString &chemin, const QList<Produit> &
             xl.hauteurs[ligne] = 20;
             ++ligne;
         }
-        xlTexte(xl, ligne, 1, "Sous-total " + nomCategorie, SousTotalLibelle);
+        xlTexte(xl, ligne, 1, "Sous-total " + (nomFournisseur.empty() ? std::string("(fournisseur non renseigné)")
+                                                                      : nomFournisseur), SousTotalLibelle);
         xlFusionner(xl, ligne, 1, ligne, derniereColonne - 1, SousTotalLibelle);
         xlFormule(xl, ligne, derniereColonne,
                   "SUM(" + xlReference(debut, 9) + ":" + xlReference(ligne - 1, 9) + ")",
@@ -942,7 +918,8 @@ bool Produit::genererFicheCommande(const QString &chemin, const QList<Produit> &
 //  - n'alerte qu'une fois par produit tant qu'il reste sous le seuil,
 //  - construit et envoie l'e-mail au responsable du stock (SMTP + TLS),
 //  - garde un historique des envois.
-//  Paramètres et historique : fichier petmanager.ini à côté de l'exécutable.
+//  Destinataire : EMAIL du responsable du stock, lu dans la table EMPLOYE.
+//  Paramètres SMTP et historique : fichier petmanager.ini à côté de l'exécutable.
 // #####################################################################
 
 QString Produit::fichierParametres()
@@ -952,6 +929,60 @@ QString Produit::fichierParametres()
 
 // ---------------- Paramètres ----------------
 
+// Le responsable du stock est un employé (table EMPLOYE) : son EMAIL est stocké dans la base.
+// Il est saisi dans l'application (enregistrerEmailResponsable) puis lu ici. Le poste contient « stock » (ex. « Responsable du stock »)
+// et l'employé ne doit pas être inactif. Plusieurs responsables possibles (séparés par ;).
+QString Produit::emailResponsableStock()
+{
+    QSqlQuery query;
+    query.prepare("SELECT EMAIL FROM EMPLOYE "
+                  "WHERE UPPER(POSTE) LIKE '%STOCK%' AND EMAIL IS NOT NULL "
+                  "AND UPPER(NVL(STATUT, 'ACTIF')) NOT LIKE 'INACT%' "
+                  "ORDER BY IDEMPLOYE");
+    QStringList emails;
+    if (query.exec())
+        while (query.next())
+            emails << query.value(0).toString().trimmed();
+    return emails.join(";");
+}
+
+// Saisie dans l'application -> l'e-mail est enregistré dans la table commune EMPLOYE.
+//  - s'il existe déjà un employé actif dont le POSTE contient « stock » : UPDATE de son EMAIL ;
+//  - sinon : INSERT d'un employé « Responsable du stock » (le module Employés n'a pas besoin
+//    d'être terminé pour que l'alerte fonctionne). Aucune table ajoutée.
+bool Produit::enregistrerEmailResponsable(const QString &email, QString &erreur)
+{
+    QSqlQuery recherche;
+    recherche.prepare("SELECT IDEMPLOYE FROM EMPLOYE "
+                      "WHERE UPPER(POSTE) LIKE '%STOCK%' "
+                      "AND UPPER(NVL(STATUT, 'ACTIF')) NOT LIKE 'INACT%' "
+                      "ORDER BY IDEMPLOYE");
+    if (!recherche.exec()) { erreur = messageErreur(recherche.lastError()); return false; }
+
+    QSqlQuery requete;
+    if (recherche.next()) {
+        requete.prepare("UPDATE EMPLOYE SET EMAIL = :email WHERE IDEMPLOYE = :id");
+        requete.bindValue(":email", email.trimmed());
+        requete.bindValue(":id", recherche.value(0).toInt());
+    } else {
+        QSqlQuery nouvelId;
+        nouvelId.prepare("SELECT NVL(MAX(IDEMPLOYE), 0) + 1 FROM EMPLOYE");
+        if (!nouvelId.exec() || !nouvelId.next()) { erreur = messageErreur(nouvelId.lastError()); return false; }
+        requete.prepare("INSERT INTO EMPLOYE (IDEMPLOYE, NOM, PRENOM, EMAIL, POSTE, DATEEMBAUCHE, STATUT) "
+                        "VALUES (:id, 'Responsable', 'Stock', :email, 'Responsable du stock', TRUNC(SYSDATE), 'Actif')");
+        requete.bindValue(":id", nouvelId.value(0).toInt());
+        requete.bindValue(":email", email.trimmed());
+    }
+    if (!requete.exec()) {
+        const QString brut = requete.lastError().databaseText() + " " + requete.lastError().driverText();
+        erreur = brut.contains("ORA-00001")
+                     ? QString("Cette adresse e-mail est déjà utilisée par un autre employé.")
+                     : messageErreur(requete.lastError());
+        return false;
+    }
+    return true;
+}
+
 ConfigEmail Produit::configurationEmail()
 {
     QSettings s(fichierParametres(), QSettings::IniFormat);
@@ -960,7 +991,7 @@ ConfigEmail Produit::configurationEmail()
     c.port         = s.value("email/port", 465).toInt();
     c.utilisateur  = s.value("email/utilisateur").toString();
     c.motDePasse   = s.value("email/motDePasse").toString();
-    c.destinataire = s.value("email/destinataire").toString();
+    c.destinataire = emailResponsableStock();      // lu dans EMPLOYE.EMAIL
     return c;
 }
 
@@ -1003,7 +1034,6 @@ void Produit::enregistrerParametres(const ConfigEmail &config, bool automatique,
     s.setValue("email/port", config.port);
     s.setValue("email/utilisateur", config.utilisateur.trimmed());
     s.setValue("email/motDePasse", config.motDePasse);
-    s.setValue("email/destinataire", config.destinataire.trimmed());
     s.setValue("email/automatique", automatique);
     s.setValue("email/intervalle", intervalle);
     s.setValue("email/facteur", facteur);
@@ -1070,7 +1100,7 @@ QDateTime Produit::derniereAlerte(int idProduit)
 
 // ---------------- Envoi de l'alerte ----------------
 
-QString Produit::construireHtmlAlerte(const QList<Produit> &produits)
+QString Produit::construireHtmlAlerte(const QList<Produit> &produits, const QMap<int, QString> &fournisseurs)
 {
     const int facteur = facteurStockCible();
     QString lignes;
@@ -1086,13 +1116,15 @@ QString Produit::construireHtmlAlerte(const QList<Produit> &produits)
                           "<td style='padding:8px;border-bottom:1px solid #E0E8E8;color:%5'><b>%6</b></td>"
                           "<td style='padding:8px;border-bottom:1px solid #E0E8E8'>%7</td>"
                           "<td style='padding:8px;border-bottom:1px solid #E0E8E8;color:#1F7A6E'><b>%8</b></td>"
+                          "<td style='padding:8px;border-bottom:1px solid #E0E8E8'>%9</td>"
                           "</tr>")
                       .arg(p.getIdProduit())
                       .arg(p.getNom().toHtmlEscaped(), p.getCategorie().toHtmlEscaped(),
                            p.getEmplacement().toHtmlEscaped(), couleur)
                       .arg(p.getQuantite())
                       .arg(p.getSeuilMin())
-                      .arg(qte);
+                      .arg(qte)
+                      .arg(fournisseurs.value(p.getIdProduit(), "-").toHtmlEscaped());
     }
 
     return QString(
@@ -1109,7 +1141,7 @@ QString Produit::construireHtmlAlerte(const QList<Produit> &produits)
         "<tr style='background:#F7FAFA;text-align:left'>"
         "<th style='padding:8px'>ID</th><th style='padding:8px'>Produit</th>"
         "<th style='padding:8px'>Qté restante</th><th style='padding:8px'>Seuil min.</th>"
-        "<th style='padding:8px'>Qté à commander</th></tr>"
+        "<th style='padding:8px'>Qté à commander</th><th style='padding:8px'>Fournisseur</th></tr>"
         "%2</table>"
         "<p style='margin-top:16px'>Montant estimé de la commande : <b>%3 TND</b><br>"
         "<span style='color:#6B8080;font-size:12px'>Quantité recommandée = %4 × seuil minimal − quantité restante.</span></p>"
@@ -1122,7 +1154,8 @@ QString Produit::construireHtmlAlerte(const QList<Produit> &produits)
         .arg(QDateTime::currentDateTime().toString("dd/MM/yyyy à HH:mm"));
 }
 
-bool Produit::envoyerAlerte(const QList<Produit> &produits, bool automatique, QString &erreurEnvoi)
+bool Produit::envoyerAlerte(const QList<Produit> &produits, const QMap<int, QString> &fournisseurs,
+                            bool automatique, QString &erreurEnvoi)
 {
     if (produits.isEmpty()) {
         erreurEnvoi = "Aucun produit n'a atteint son seuil minimal.";
@@ -1133,7 +1166,7 @@ bool Produit::envoyerAlerte(const QList<Produit> &produits, bool automatique, QS
         ? "[Pet Manager] Alerte réapprovisionnement : " + produits.first().getNom()
         : QString("[Pet Manager] Alerte réapprovisionnement : %1 produits sous le seuil").arg(produits.size());
 
-    const bool ok = envoyerEmail(config, sujet, construireHtmlAlerte(produits), erreurEnvoi);
+    const bool ok = envoyerEmail(config, sujet, construireHtmlAlerte(produits, fournisseurs), erreurEnvoi);
 
     QStringList noms;
     for (const Produit &p : produits) noms << p.getNom();
@@ -1336,14 +1369,55 @@ bool Produit::iaConfiguree()
     return !cleApiIA().trimmed().isEmpty();
 }
 
-QList<SuggestionIA> Produit::suggererAlternatives(const QString &besoin, const QString &categorieBesoin,
-                                                  int idExclu, QString &conseil, bool &viaIA,
+// "Thermomètre Vétérinaire " -> "thermometre veterinaire" (minuscules, sans accents, espaces simples)
+static QString normaliserTexte(const QString &texte)
+{
+    const QString t = texte.toLower().normalized(QString::NormalizationForm_D);
+    QString propre;
+    for (const QChar &c : t) {
+        if (c.category() == QChar::Mark_NonSpacing) continue;
+        propre += c.isLetterOrNumber() ? c : QChar(' ');
+    }
+    return propre.simplified();
+}
+
+// Le texte tapé correspond-il à un produit de la table STOCK (même indisponible) ?
+//  1) nom identique (sans tenir compte des majuscules ni des accents) ;
+//  2) sinon, un seul produit dont le nom contient le texte (ex. « cage » -> « Cage de transport »).
+static bool produitCorrespondant(const QString &saisie, const QList<Produit> &tous, Produit &trouve)
+{
+    const QString besoin = normaliserTexte(saisie);
+    if (besoin.length() < 3) return false;
+    for (const Produit &p : tous)
+        if (normaliserTexte(p.getNom()) == besoin) { trouve = p; return true; }
+
+    int nb = 0;
+    for (const Produit &p : tous)
+        if (normaliserTexte(p.getNom()).contains(besoin)) { trouve = p; ++nb; }
+    return nb == 1;
+}
+
+QList<SuggestionIA> Produit::suggererAlternatives(const QString &besoin, const QString &categorieDemandee,
+                                                  int idDemande, QString &conseil, bool &viaIA,
                                                   QString &avertissement)
 {
     // Catalogue des produits utilisables, lu dans la table STOCK
     const QList<Produit> catalogue = catalogueDisponible();
     viaIA = false;
     avertissement.clear();
+
+    // Si l'utilisateur tape le nom d'un produit déjà présent dans le stock, ce produit est
+    // exclu des résultats et sa catégorie sert de référence : on obtient de VRAIES alternatives
+    // (d'autres produits du stock) et non le produit lui-même.
+    int idExclu = idDemande;
+    QString categorieBesoin = categorieDemandee;
+    if (idExclu <= 0) {
+        Produit saisi;
+        if (produitCorrespondant(besoin, listeTous(), saisi)) {
+            idExclu = saisi.getIdProduit();
+            categorieBesoin = saisi.getCategorie();
+        }
+    }
 
     const QString cle = cleApiIA().trimmed();
     if (cle.isEmpty()) {

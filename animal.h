@@ -84,6 +84,16 @@ public:
     QString categorieAge() const;                         // Chiot/Chaton/Lapereau, Adulte, Senior
     static QVector<AlerteAnimal> alertes(const QVector<Animal> &tous);  // âge, poids, anniversaires
 
+    // --- assistant « PetAI Ask » : question libre sur les animaux (API Google Gemini)
+    struct ReponseIA {
+        QString texte;              // réponse en HTML simple (déjà échappé)
+        bool    viaIA = false;      // true : réponse de Gemini ; false : moteur local
+        QString avertissement;      // raison du repli sur le moteur local (clé absente, réseau, quota...)
+    };
+    static ReponseIA questionnerIA(const QString &question, const QVector<Animal> &tous);
+    static QString   reponseLocale(const QString &question, const QVector<Animal> &tous);   // moteur local (mots-clés)
+    static QString   construirePromptIA(const QString &question, const QVector<Animal> &tous);
+
     static QString derniereErreur();         // dernier message d'erreur SQL
 };
 
@@ -96,7 +106,7 @@ public:
 };
 
 // =====================================================================
-// TEMPÉRATURE : simulation + historique Oracle + alerte email
+// TEMPÉRATURE : simulation du capteur + mise à jour de la table ANIMAL (Oracle)
 // =====================================================================
 // plage de température normale d'une espèce (°C)
 struct PlageTemp { double min = 0, max = 0; };
@@ -107,6 +117,7 @@ struct MesureTemp
     double    valeur = 0;                                 // en °C
     QDateTime date;
     QString   etat   = QStringLiteral("Normale");         // "Normale" | "Fievre" | "Hypothermie" (sans accent : valeur stockée en base)
+    QString   source = QStringLiteral("Simulation");     // "Simulation"
 
     struct Resume { int nb = 0; double min = 0, max = 0, moyenne = 0; int anormales = 0; };
 
@@ -153,6 +164,8 @@ private:
 };
 
 // ------------------------------------------------------------------ fenêtre « Température »
+// Le capteur est simulé (bouton « Simuler une fièvre »). Chaque mesure est évaluée selon l'espèce, puis les attributs
+// TEMPERATURE / ETATTEMP / DATETEMP de l'animal sont mis à jour dans la table ANIMAL.
 class TemperatureDialog : public QDialog
 {
     Q_OBJECT
@@ -169,8 +182,6 @@ private:
     void basculerFievre();
     void actualiserHistorique();
     void viderHistorique();
-    void envoyerTest();
-    void envoyerAlerte(double t, const QString &etat);
 
     Animal    m_animal;
     PlageTemp m_plage;
@@ -179,16 +190,16 @@ private:
     bool   m_fievreSimulee = false;
     double m_simValeur = 0;
     int    m_consecutifs = 0;
-    QDateTime m_dernierSave, m_dernierMail;
+    QDateTime m_dernierSave;
+    QString   m_dernierEtatSauve;
     QVector<MesureTemp> m_session;       // mesures de la séance (en mémoire)
 
     QLabel *m_valeur = nullptr, *m_badge = nullptr, *m_verdict = nullptr, *m_conn = nullptr;
-    QLabel *m_resume = nullptr, *m_mailStatus = nullptr, *m_tendance = nullptr;
+    QLabel *m_resume = nullptr, *m_saveStatus = nullptr, *m_tendance = nullptr;
     TempChart *m_chart = nullptr;
     QPushButton *m_btnStart = nullptr, *m_btnFievre = nullptr;
-    QCheckBox *m_chkSave = nullptr, *m_chkMail = nullptr;
-    QSpinBox *m_spinSave = nullptr, *m_spinDelai = nullptr;
-    QLineEdit *m_email = nullptr;
+    QCheckBox *m_chkSave = nullptr;
+    QSpinBox *m_spinSave = nullptr;
     QTableWidget *m_table = nullptr;
 };
 
@@ -334,4 +345,65 @@ private:
     QCheckBox *m_chkVaccin = nullptr, *m_chkRappel = nullptr, *m_chkVermifuge = nullptr;
     QDateEdit *m_dVaccin = nullptr, *m_dRappel = nullptr, *m_dVermifuge = nullptr;
     QLineEdit *m_email = nullptr;
+};
+
+// ------------------------------------------------------------------ Ration intelligente (Smart Feeding)
+// Besoin energetique journalier : RER = 70 x poids^0,75 (kcal), multiplie par un coefficient
+// selon l'espece, le stade de vie (jeune / adulte / senior) et l'etat de l'animal (surveillance).
+// Aucune table supplementaire : tout est calcule a partir des attributs de ANIMAL.
+struct Ration
+{
+    QString     erreur;                 // non vide si le calcul est impossible (ex. poids absent)
+    QString     categorie;              // Chiot/Chaton/Lapereau, Adulte, Senior
+    double      poidsReference = 0;     // poids utilise pour le calcul (kg)
+    double      rer = 0;                // besoin au repos (kcal)
+    double      facteur = 1;            // coefficient de stade de vie
+    double      coeffStatut = 1;        // 0,85 si l'animal est sous surveillance
+    double      kcalJour = 0;           // besoin journalier final (kcal)
+    int         repas = 2;              // nombre de repas par jour
+    bool        refRaceConnue = false;  // moyenne de la race disponible (>= 3 adultes)
+    double      moyenneRace = 0;        // poids moyen des adultes de la meme race (kg)
+    double      ecartRace = 0;          // (poids - moyenne) / moyenne
+    QStringList details;                // lignes de calcul (HTML)
+    QStringList alertes;                // avertissements (HTML)
+
+    bool valide() const { return erreur.isEmpty(); }
+    int  grammesParJour(double kcalPour100g) const;
+    int  grammesParRepas(double kcalPour100g) const;
+    static double kcalAlimentDefaut(const QString &espece);   // kcal pour 100 g de croquettes / granules
+    static Ration calculer(const Animal &a, const QHash<QString, QPair<double,int>> &moyennesParRace);
+};
+
+// Jauge coloree : repartition de la ration sur la journee + position du poids par rapport a la race
+class JaugeRation : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit JaugeRation(QWidget *parent = nullptr);
+    void setData(int repas, int grammesParRepas, bool refConnue, double ecart);
+    QSize sizeHint() const override { return QSize(480, 130); }
+    QSize minimumSizeHint() const override { return QSize(340, 120); }
+protected:
+    void paintEvent(QPaintEvent *) override;
+private:
+    int    m_repas = 2;
+    int    m_grammes = 0;
+    bool   m_ref = false;
+    double m_ecart = 0;
+};
+
+class RationDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    explicit RationDialog(const Animal &animal, QWidget *parent = nullptr);
+private:
+    void actualiser();                 // recalcule l'affichage quand l'aliment change
+
+    Animal   m_animal;
+    Ration   m_ration;
+    QDoubleSpinBox *m_kcal100 = nullptr;
+    QLabel  *m_besoin = nullptr, *m_calcul = nullptr, *m_quantite = nullptr,
+            *m_alertes = nullptr, *m_conseil = nullptr;
+    JaugeRation *m_jauge = nullptr;
 };

@@ -1,21 +1,17 @@
 -- =====================================================================
---  PET MANAGER - AJOUTS aux tables de la base commune, pour une base DEJA CREEE
---  (si vous venez d'executer base_commune_petmanager.sql, la table ANIMAL est
---  deja a jour : ce script ne fait alors que les ajouts COMMANDE / RENDEZVOUS).
+--  PET MANAGER - AJOUTS aux tables de la base commune (base_commune_petmanager.sql
+--  reste INCHANGE : on ne fait ici que des ALTER TABLE).
 --  A executer UNE FOIS, connecte en SYSTEM, "Executer le script" (F5).
 --  Peut etre relance sans risque (rien n'est fait si c'est deja la).
 --
 --  Ce que les modules de l'application utilisent en plus du modele papier :
 --    ANIMAL     : STATUT et les attributs de suivi sante (TEMPERATURE, ETATTEMP,
 --                 DATETEMP, DATEVACCIN, DATERAPPELVACCIN, DATEVERMIFUGE, EMAILPROPRIO)
---                 -> aucune table supplementaire
+--                 -> aucune table supplementaire. Retire aussi IDPERE / IDMERE
+--                 (ancien arbre genealogique) et les anciennes tables du module.
 --    COMMANDE   : QUANTITE
 --    COMMANDE.IDEMPLOYE et RENDEZVOUS.IDEMPLOYE : doivent accepter NULL
 --                 (l'interface ne demande pas l'employe)
---
---  Retire aussi l'ANCIEN module Animaux : colonnes IDPERE / IDMERE (arbre
---  genealogique), animaux de demonstration 901 a 906 de l'ancien script, et les
---  anciennes tables TEMPERATURE_ANIMAL / CARNET_SANTE / EMAIL_LOG si elles existent.
 -- =====================================================================
 ALTER SESSION SET CURRENT_SCHEMA = PETMANAGER;
 
@@ -91,8 +87,8 @@ END;
 SELECT table_name, column_name, nullable FROM all_tab_columns
  WHERE owner = 'PETMANAGER'
    AND ((table_name = 'ANIMAL'     AND column_name IN ('STATUT', 'TEMPERATURE', 'ETATTEMP', 'DATETEMP',
-                                                       'DATEVACCIN', 'DATERAPPELVACCIN', 'DATEVERMIFUGE',
-                                                       'EMAILPROPRIO', 'IDPERE', 'IDMERE'))
+                                                        'DATEVACCIN', 'DATERAPPELVACCIN', 'DATEVERMIFUGE',
+                                                        'EMAILPROPRIO', 'IDPERE', 'IDMERE'))
      OR (table_name = 'COMMANDE'   AND column_name IN ('QUANTITE', 'IDEMPLOYE'))
      OR (table_name = 'RENDEZVOUS' AND column_name = 'IDEMPLOYE'))
  ORDER BY table_name, column_name;

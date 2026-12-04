@@ -7,22 +7,41 @@
 #include <QIcon>
 #include <QMap>
 #include <QList>
+#include <QVector>
+#include <QDate>
+#include <QPixmap>
+#include <QBrush>
 #include <functional>
 #include <QAbstractItemModel>   // module Commandes : modèle du tableau, QModelIndex
 
 #include "produit.h"
 #include "commande.h"
 #include "rendezvous.h"
+#include "animal.h"              // module Animaux : classe Animal + widgets (ClickableFrame, DonutChart, LineChart, GaugeWidget, température, carnet de santé)
 
 class QLabel;
 class QPushButton;
 class QTimer;
 class QAbstractItemView;
-class MainWindow;               // interface du module Animaux (mainwindow.h)
+class QTableWidget;
+class QTableWidgetItem;
+class QLineEdit;
+class QComboBox;
+class QDateEdit;
+class QDoubleSpinBox;
+class QTextEdit;
+class QScrollArea;
+class QStackedWidget;
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class GPetManager; }
 QT_END_NAMESPACE
+
+// une "analyse intelligente" : niveau = info | warn | ok (module Animaux)
+struct Insight {
+    QString level;
+    QString html;
+};
 
 // =====================================================================
 //  VUE du module Stock : affiche les données et gère les interactions.
@@ -76,7 +95,29 @@ private slots:
     // =====================================================================
     // === MODULE ANIMAUX ==================================================
     // =====================================================================
-    // 💡 Étudiant(e) responsable du module Animaux écrit ici ses slots
+    // 💡 Module Animaux
+    // ---- Liste / filtres / tri ----
+    void applyFilter();
+    void resetFilters();
+    void trierParNom();
+    // ---- Formulaire (CRUD) ----
+    void saveAnimal();
+    void clearForm();
+    void choosePhoto();
+    void editAnimal(const QString &id);
+    void deleteAnimal(const QString &id);
+    // ---- Statistiques ----
+    void updateDashboard();
+    void filtrerParEspece(const QString &espece);
+    void filtrerParStatut(int index);          // 0 = tous, 1 = bonne santé, 2 = surveillance
+    void exporterRapportPdf();
+    void traiterQuestionIA();
+    // ---- Température / carnet de santé / alertes ----
+    void ouvrirTemperature();
+    void ouvrirCarnet();
+    void ouvrirRation();
+    void ouvrirAlertes();
+    void majAlertes();
 
     // =====================================================================
     // === MODULE RENDEZ-VOUS ==============================================
@@ -87,10 +128,22 @@ private slots:
     void on_btnEnregistrerRdv_clicked();         // ajout ou modification selon le mode
     void on_btnAnnulerRdv_clicked();             // ferme le formulaire
     void on_btnExporterRdv_clicked();            // export PDF des détails
+    void on_btnFermerDetailsRdv_clicked();       // ferme le cadre des détails
+    void on_btnStatsRdv_clicked();               // ouvre le panneau des statistiques
+    void on_btnFermerStatsRdv_clicked();         // ferme le panneau des statistiques
+    void on_btnExporterStatsRdv_clicked();       // export PDF des statistiques (figures comprises)
     void on_tableRdv_clicked(const QModelIndex &index);        // Read : détails du rendez-vous cliqué
     void on_txtRechercheRdv_textChanged(const QString &texte); // métier : recherche par ID
     void on_cmbStatutRdv_currentIndexChanged(int index);       // métier : filtre de statut
     void on_cmbTriRdv_currentIndexChanged(int index);          // métier : tri
+
+    // ---- MÉTIER AVANCÉ : calendrier dynamique (cases déplaçables) ----
+    void on_btnCalendrierRdv_clicked();          // ouvre le calendrier du mois
+    void on_btnFermerCalendrierRdv_clicked();
+    void on_btnMoisPrecedentRdv_clicked();
+    void on_btnMoisSuivantRdv_clicked();
+    void on_btnAujourdhuiRdv_clicked();
+    void on_tableCalendrierRdv_itemSelectionChanged();
 
     // =====================================================================
     // === MODULE COMMANDES ================================================
@@ -101,6 +154,20 @@ private slots:
     void on_btnEnregistrerCommande_clicked();    // ajout ou modification selon le mode
     void on_btnAnnulerCommande_clicked();        // ferme le formulaire
     void on_btnExporterCommande_clicked();       // export PDF des détails
+    void on_btnStatsCommande_clicked();          // ouvre le panneau des statistiques
+    void on_btnFermerStatsCommande_clicked();
+    void on_btnFermerDetailsCommande_clicked();
+
+    // ---- MÉTIER AVANCÉ : prédiction (k plus proches voisins + régression logistique) ----
+    void on_btnPredictionCommande_clicked();
+    void on_btnFermerPredictionCommande_clicked();
+    void on_btnActualiserPredictionCommande_clicked();
+    // L'indicateur de risque suit la saisie du formulaire
+    void on_txtFournisseurCommande_textChanged(const QString &texte);
+    void on_txtQuantiteCommande_textChanged(const QString &texte);
+    void on_dateCmdCommande_dateChanged(const QDate &date);
+    void on_dateLivCommande_dateChanged(const QDate &date);    // ferme le panneau des statistiques
+    void on_btnExporterStatsCommande_clicked();  // export PDF des statistiques (figures comprises)
     void on_tableCommande_clicked(const QModelIndex &index);   // Read : détails de la commande cliquée
     void on_txtRechercheCommande_textChanged(const QString &texte);        // métier : recherche par ID
     void on_cmbStatutCommande_currentIndexChanged(int index);              // métier : filtre de statut
@@ -130,17 +197,15 @@ private:
     QString besoinIA;
     bool echecEnvoiAuto = false;     // évite de renvoyer en boucle après un échec
     bool iaEnCours = false;          // une seule demande à l'IA à la fois
+    QMap<int, QString> fournisseurs; // IDPRODUIT -> fournisseur (via la catégorie du produit)
 
     QList<QPushButton*> boutonsNav;
     QLabel *badgeNotif = nullptr;
     QPointer<QFrame> toast;
     QTimer *timerToast = nullptr;
     QTimer *timerSurveillance = nullptr;
-    // Graphiques dessinés (QPainter) dans des QLabel
-    QLabel *graphConso = nullptr;
+    // Graphique dessiné (QPainter) dans un QLabel
     QLabel *graphCategories = nullptr;
-    QStringList consoEtiquettes, consoNoms;
-    QList<QList<double>> consoValeurs;
     QList<double> categoriesNombres;
 
     // Configuration
@@ -150,12 +215,12 @@ private:
     void configurerPageAlertes();
     void configurerGraphiques();
     void chargerParametres();
+    void chargerFournisseurs();
 
     // Affichage page Stock
     void decorerTableau();
     void mettreAJourCartes();
     void mettreAJourAlertes();
-    void chargerListeGraphique();
     void mettreAJourGraphiques();
     void dessinerGraphiques();
     void genererFicheCommande();
@@ -199,8 +264,100 @@ private:
     // =====================================================================
     // === MODULE ANIMAUX : attributs et méthodes privées ==================
     // =====================================================================
-    // 💡 Module Animaux (ex. objet temporaire de sa classe métier)
-    MainWindow *animauxVue = nullptr;   // interface Animaux (CRUD Oracle + statistiques), placée dans la page « Animaux »
+    // 💡 Module Animaux
+    QVector<Animal> m_animals;
+    QString m_editId;
+    QString m_photoPath;
+
+    // ---- navigation interne à la page (Liste / Statistiques) ----
+    QStackedWidget *m_pages = nullptr;
+    QPushButton *m_tabList = nullptr;
+    QPushButton *m_tabStats = nullptr;
+    QPushButton *m_btnAlertes = nullptr;
+    QScrollArea *m_listScroll = nullptr;
+
+    // ---- liste ----
+    QTableWidget *m_table = nullptr;
+    QLineEdit *m_search = nullptr;
+    QComboBox *m_filterEspece = nullptr;
+    QComboBox *m_filterStatut = nullptr;
+    QPushButton *m_btnReset = nullptr;
+    QLabel *m_count = nullptr;
+
+    // ---- statistiques ----
+    QLabel *m_kpiTotal = nullptr;   QLabel *m_kpiTotalSub = nullptr;
+    QLabel *m_kpiAge = nullptr;     QLabel *m_kpiAgeSub = nullptr;
+    QLabel *m_kpiAlert = nullptr;   QLabel *m_kpiAlertSub = nullptr;
+    QLabel *m_kpiSex = nullptr;     QLabel *m_kpiSexSub = nullptr;
+    QLabel *m_chartTitle = nullptr;
+    QStackedWidget *m_chartStack = nullptr;
+    DonutChart *m_donut = nullptr;
+    LineChart *m_line = nullptr;
+    GaugeWidget *m_gauge = nullptr;
+    QLabel *m_gaugeCaption = nullptr;
+    QLabel *m_insights = nullptr;
+    QLineEdit *m_aiInput = nullptr;
+    QPushButton *m_aiBtn = nullptr;          // bouton « Demander » de PetAI Ask (désactivé pendant l'appel IA)
+    QLabel *m_aiResponseLbl = nullptr;
+
+    // ---- panneau détail (fiche animal) ----
+    QLabel *m_dPhoto = nullptr;
+    QLabel *m_dNom = nullptr;
+    QLabel *m_dStatut = nullptr;
+    QLabel *m_dId = nullptr;
+    QLabel *m_dEspece = nullptr;
+    QLabel *m_dRace = nullptr;
+    QLabel *m_dSexe = nullptr;
+    QLabel *m_dNaiss = nullptr;
+    QLabel *m_dPoids = nullptr;
+    QLabel *m_dAge = nullptr;
+    QLabel *m_dDesc = nullptr;
+    QLabel *m_dScore = nullptr;              // score de santé intelligent
+    QLabel *m_dTemp = nullptr;               // dernière température mesurée (fiche animal)
+
+    // ---- formulaire ----
+    QFrame *m_form = nullptr;
+    QLabel *m_formTitle = nullptr;
+    QLabel *m_formPhoto = nullptr;
+    QLineEdit *m_fNom = nullptr;
+    QLineEdit *m_fRace = nullptr;
+    QComboBox *m_fEspece = nullptr;
+    QComboBox *m_fSexe = nullptr;
+    QComboBox *m_fStatut = nullptr;
+    QDateEdit *m_fDate = nullptr;
+    QDoubleSpinBox *m_fPoids = nullptr;
+    QTextEdit *m_fDesc = nullptr;
+    QPushButton *m_btnSave = nullptr;
+
+    // Page Animaux : construction de l'interface
+    void configurerPageAnimaux();
+    QWidget *buildCenter();
+    QWidget *buildListPage();
+    QWidget *buildStatsPage();
+    QWidget *buildStatsPanel();
+    QWidget *buildDetail();
+    QWidget *buildForm();
+    QWidget *buildAIAskWidget();
+    ClickableFrame *buildKpiCard(const QString &title, const QString &icon, const QString &color,
+                                 QLabel *&valLbl, QLabel *&subLbl);
+    void applyStyleAnimaux();
+    void showPage(int index);                  // 0 = liste, 1 = statistiques
+
+    // Page Animaux : données / logique
+    void chargerAnimaux();                     // lit la base Oracle -> m_animals
+    void refreshTable();
+    void showDetail(int index);
+    void clearDetail();
+    int  indexOf(const QString &id) const;
+    int  currentIndex() const;
+    int  requireSelection();
+    QVector<Insight> buildInsights() const;
+
+    static bool    estEnBonneSante(const Animal &a);
+    static QString ageText(const QDate &d);
+    static QPixmap avatar(const Animal &a, int size);
+    static QLabel *badgeAnimal(const QString &text, const QString &bg, const QString &fg);
+    static QWidget *wrapAnimal(QWidget *w, Qt::Alignment al = Qt::AlignLeft | Qt::AlignVCenter);
 
     // =====================================================================
     // === MODULE RENDEZ-VOUS : attributs et méthodes privées ==============
@@ -213,10 +370,18 @@ private:
     ModeFormulaireRdv m_modeRdv = ModeFormulaireRdv::Ajout;
     int m_idEnCoursRdv = 0;          // rendez-vous en cours de modification
     QAbstractItemModel *m_modeleRdv = nullptr;
+    StatistiquesRendezvous m_statsRdv;           // dernier calcul, réutilisé par l'export PDF
+    // Figures du panneau « Statistiques des rendez-vous »
+    BarresRdv *m_barresJoursRdv = nullptr;       // jours les plus demandés
+    BarresRdv *m_barresHeuresRdv = nullptr;      // heures les plus demandées
+    CamembertRdv *m_camembertRdv = nullptr;      // répartition par motif
 
     // Page Rendez-vous
     void configurerPageRendezVous();
     void rafraichirRdv();                        // recharge le tableau
+    void remplirListeEmployesRdv();              // liste déroulante « Employé » du formulaire
+    void afficherStatistiquesRdv();              // métier : remplit le panneau des statistiques
+    void exporterStatistiquesRdv();              // export PDF (figures comprises)
     void viderFormulaireRdv();
     void fermerFormulaireRdv();
     void ouvrirEditionRdv(int id);
@@ -225,21 +390,50 @@ private:
     void actionSurLigneRdv(int ligne, int action);   // 0 : crayon (modifier), 1 : poubelle (supprimer)
     void supprimerRdv(int id);
 
+    // ---- Métier avancé : calendrier dynamique ----
+    void configurerCalendrierRdv();              // colonnes, en-têtes, glisser-déposer
+    void afficherCalendrierRdv();                // remplit la grille du mois affiché
+    void deplacerRdvVers(int idRdv, const QDate &nouvelleDate);   // dépôt sur une case
+    void messageCalendrierRdv(const QString &texte, bool erreur = false);
+    QDate dateDeLaCase(int ligne, int colonne) const;             // case -> jour du mois
+    void survolerCaseCalendrierRdv(QTableWidgetItem *cible);      // case visée pendant le glissement
+
+    int m_anneeCalendrierRdv = 0;                // mois affiché par le calendrier
+    int m_moisCalendrierRdv = 0;
+    // Glissement d'un rendez-vous : piloté à la souris, sans QDrag
+    int m_rdvGlisseRdv = 0;                      // rendez-vous attrapé (0 = aucun)
+    QDate m_dateGlisseRdv;                       // sa date de départ
+    QPoint m_pressePosRdv;                       // où le bouton a été enfoncé
+    bool m_glisseEnCoursRdv = false;             // le seuil de déplacement est franchi
+    int m_ligneSurvoleeRdv = -1;                 // case actuellement visée
+    int m_colonneSurvoleeRdv = -1;
+    QBrush m_fondSurvoleRdv;                     // son fond d'origine, à restaurer
+
     // =====================================================================
     // === MODULE COMMANDES : attributs et méthodes privées ================
     // =====================================================================
     // 💡 Module Commandes
     enum class ModeFormulaire { Ajout, Modification };
 
+    void afficherPredictionCommande();   // métier avancé : remplit le panneau de prédiction
+    void majRisqueCommande();            // risque mis à jour pendant la saisie
+
     Commande c;                      // instance du modèle : c.ajouter(), c.afficher(), c.modifier(), c.supprimer(id)
     Commande m_details;              // commande affichée dans « Détails d'une commande »
     ModeFormulaire m_mode = ModeFormulaire::Ajout;
     int m_idEnCours = 0;             // commande en cours de modification
     QAbstractItemModel *m_modeleCommandes = nullptr;
+    StatistiquesCommande m_statsCommandes;       // dernier calcul, réutilisé par l'export PDF
+    // Figures du panneau « Statistiques des commandes »
+    CamembertCommande *m_camembertCommande = nullptr;      // répartition par statut
+    HistogrammeCommande *m_histoCommande = nullptr;        // fréquence : commandes par mois
 
     // Page Commandes
     void configurerPageCommandes();
     void rafraichirCommandes();                  // recharge le tableau
+    void afficherStatistiquesCommandes();        // métier : remplit le panneau des statistiques
+    void exporterStatistiquesCommandes();        // export PDF (figures comprises)
+    void remplirListeEmployesCommande();         // liste déroulante « Employé » du formulaire
     void viderFormulaireCommande();
     void fermerFormulaireCommande();
     void ouvrirEditionCommande(int id);

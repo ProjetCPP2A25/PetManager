@@ -3,27 +3,25 @@
 -- =====================================================================
 --  PET MANAGER - Modèle physique de la base de données COMMUNE
 --  Fidèle au MEA / MR de l'équipe :
---    Animal, Employe, RendezVous, Fournisseur, Stock, Commande, Ligne_Cmd
---  + Consommation (historique des sorties de stock, nécessaire au
---    graphique « évolution de la consommation » du cahier de spécification)
+--    Animal, Employe, RendezVous, Fournisseur, Stock, Commande
+--    (la table Ligne_Cmd a été supprimée du modèle de l'équipe)
 --
 --  Oracle 11g XE - à exécuter par CHAQUE membre dans son utilisateur
 --  (SQL Developer : bouton « Exécuter le script »)
 -- =====================================================================
 
 -- Pour tout recréer, décommenter ce bloc (ordre inverse des clés étrangères) :
--- DROP TABLE CONSOMMATION CASCADE CONSTRAINTS;
--- DROP TABLE LIGNE_CMD    CASCADE CONSTRAINTS;
+-- DROP TABLE LIGNE_CMD    CASCADE CONSTRAINTS;   -- ancienne table, supprimée du modèle
 -- DROP TABLE COMMANDE     CASCADE CONSTRAINTS;
 -- DROP TABLE RENDEZVOUS   CASCADE CONSTRAINTS;
 -- DROP TABLE STOCK        CASCADE CONSTRAINTS;
 -- DROP TABLE FOURNISSEUR  CASCADE CONSTRAINTS;
 -- DROP TABLE EMPLOYE      CASCADE CONSTRAINTS;
 -- DROP TABLE ANIMAL       CASCADE CONSTRAINTS;
--- DROP SEQUENCE SEQ_CONSOMMATION;
 
 -- ---------------------------------------------------------------------
 --  ANIMAL (IdAnimal, Photo, Nom, Espece, Race, Sexe, DateNaissance, Poids, Description)
+-- ---------------------------------------------------------------------
 --  + Statut et attributs de suivi sante du module Animaux (aucune table en plus) :
 --    TEMPERATURE, ETATTEMP, DATETEMP   : derniere temperature mesuree, son etat, sa date
 --    DATEVACCIN, DATERAPPELVACCIN      : dernier vaccin et date du prochain rappel
@@ -148,48 +146,7 @@ CREATE TABLE COMMANDE (
     CONSTRAINT FK_CMD_EMPLOYE     FOREIGN KEY (IDEMPLOYE)     REFERENCES EMPLOYE (IDEMPLOYE)
 );
 
--- ---------------------------------------------------------------------
---  LIGNE_CMD (#IdCommande, #IdProduit, Quantite, PrixUnitaire)
---  Association « Contenir » : Commande (1,n) — Stock (0,n)
---  Clé primaire composée des deux clés étrangères
--- ---------------------------------------------------------------------
-CREATE TABLE LIGNE_CMD (
-    IDCOMMANDE      NUMBER(8),
-    IDPRODUIT       NUMBER(8),
-    QUANTITE        NUMBER(8)       CONSTRAINT NN_LIGNE_QUANTITE NOT NULL,
-    PRIXUNITAIRE    NUMBER(10,3)    CONSTRAINT NN_LIGNE_PRIX NOT NULL,
-    CONSTRAINT PK_LIGNE_CMD PRIMARY KEY (IDCOMMANDE, IDPRODUIT),
-    CONSTRAINT CK_LIGNE_QUANTITE CHECK (QUANTITE > 0),
-    CONSTRAINT CK_LIGNE_PRIX     CHECK (PRIXUNITAIRE >= 0),
-    CONSTRAINT FK_LIGNE_COMMANDE FOREIGN KEY (IDCOMMANDE) REFERENCES COMMANDE (IDCOMMANDE) ON DELETE CASCADE,
-    CONSTRAINT FK_LIGNE_STOCK    FOREIGN KEY (IDPRODUIT)  REFERENCES STOCK (IDPRODUIT)
-);
-
--- ---------------------------------------------------------------------
---  CONSOMMATION (IdConso, #IdProduit, Quantite, DateConso)
---  Table ajoutée pour le module Stock (à faire valider par le tuteur)
--- ---------------------------------------------------------------------
-CREATE TABLE CONSOMMATION (
-    IDCONSO         NUMBER(10)      CONSTRAINT PK_CONSOMMATION PRIMARY KEY,
-    IDPRODUIT       NUMBER(8)       CONSTRAINT NN_CONSO_PRODUIT NOT NULL,
-    QUANTITE        NUMBER(8)       CONSTRAINT NN_CONSO_QUANTITE NOT NULL,
-    DATECONSO       DATE            DEFAULT SYSDATE CONSTRAINT NN_CONSO_DATE NOT NULL,
-    CONSTRAINT CK_CONSO_QUANTITE CHECK (QUANTITE > 0),
-    CONSTRAINT FK_CONSO_STOCK FOREIGN KEY (IDPRODUIT) REFERENCES STOCK (IDPRODUIT) ON DELETE CASCADE
-);
-
-CREATE SEQUENCE SEQ_CONSOMMATION START WITH 1 INCREMENT BY 1 NOCACHE;
-
-CREATE OR REPLACE TRIGGER TRG_CONSOMMATION_ID
-BEFORE INSERT ON CONSOMMATION
-FOR EACH ROW
-WHEN (NEW.IDCONSO IS NULL)
-BEGIN
-    SELECT SEQ_CONSOMMATION.NEXTVAL INTO :NEW.IDCONSO FROM DUAL;
-END;
-/
-
--- Vérification : les 8 tables doivent apparaître
+-- Vérification : les 6 tables doivent apparaître
 SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME;
 
 -- Vérification des clés étrangères

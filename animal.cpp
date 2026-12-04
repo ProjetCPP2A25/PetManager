@@ -1,5 +1,16 @@
 #include "animal.h"
-#include "connection.h"
+#include "connexion.h"
+#include "produit.h"          // clé et modèle IA partagés avec le module Stock (petmanager.ini)
+
+#include <QEventLoop>
+#include <QMap>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QUrl>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -51,7 +62,7 @@ static QString messageErreur(const QSqlQuery &q)
 {
     if (!QSqlDatabase::database().isOpen())
         return "Base de donn\u00e9es non connect\u00e9e : la connexion Oracle a \u00e9chou\u00e9 au d\u00e9marrage "
-               "(voir le premier message d'erreur, ou v\u00e9rifiez USER / PASSWORD dans connection.cpp).";
+               "(voir le premier message d'erreur, ou v\u00e9rifiez USER / PASSWORD dans connexion.cpp).";
     const QSqlError e = q.lastError();
     const QString brut = e.databaseText() + " " + e.driverText() + " " + e.text();
     QString code;
@@ -529,7 +540,7 @@ AlertesDialog::AlertesDialog(const QVector<AlerteAnimal> &alertes, QWidget *pare
 }
 
 // =====================================================================
-// TEMPÉRATURE : capteur Arduino (USB) + historique Oracle + alerte email
+// TEMPÉRATURE : simulation du capteur + mise à jour Oracle ; EmailSender sert aux rappels du carnet de santé
 // =====================================================================
 
 // >>> À ADAPTER : compte qui envoie les emails d'alerte (SMTP, SSL port 465) <<<
@@ -884,46 +895,6 @@ QString styleBadge(const QString &etat)
         .arg(QString(fievre ? "#FBDADA" : hypo ? "#DCE8FF" : "#D5F0DF"), MesureTemp::couleurEtat(etat).name());
 }
 
-bool emailValide(const QString &s)
-{
-    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$"));
-    return re.match(s).hasMatch();
-}
-
-// corps HTML de l'email d'alerte
-QString corpsAlerteHtml(const Animal &a, double t, const QString &etat, const MesureTemp::Resume &r)
-{
-    const PlageTemp p = MesureTemp::plage(a.espece);
-    const QString col = MesureTemp::couleurEtat(etat).name();
-    QString h;
-    h += "<div style=\"font-family:Segoe UI,Arial,sans-serif;max-width:520px;margin:auto;"
-         "border:1px solid #DCEBE8;border-radius:12px;overflow:hidden\">";
-    h += "<div style=\"background:" + col + ";color:white;padding:14px 18px;font-size:18px;font-weight:bold\">"
-         "🌡 Alerte température — " + a.nom.toHtmlEscaped() + "</div>";
-    h += "<div style=\"padding:18px\">";
-    h += "<div style=\"font-size:40px;font-weight:bold;color:" + col + "\">" + deg1(t) + " °C</div>";
-    h += "<div style=\"font-size:15px;margin-bottom:12px\"><b>" + MesureTemp::libelleEtat(etat) + "</b> — plage normale pour un "
-         + a.espece.toHtmlEscaped().toLower() + " : " + deg1(p.min) + " – " + deg1(p.max) + " °C</div>";
-    h += "<table style=\"font-size:14px;border-collapse:collapse\">";
-    h += "<tr><td style=\"padding:2px 14px 2px 0;color:#5B706B\">Animal</td><td>" + a.nom.toHtmlEscaped()
-         + " (" + a.id + ")</td></tr>";
-    h += "<tr><td style=\"padding:2px 14px 2px 0;color:#5B706B\">Espèce / race</td><td>" + a.espece.toHtmlEscaped()
-         + " / " + a.race.toHtmlEscaped() + "</td></tr>";
-    h += "<tr><td style=\"padding:2px 14px 2px 0;color:#5B706B\">Poids</td><td>" + deg1(a.poids) + " kg</td></tr>";
-    h += "<tr><td style=\"padding:2px 14px 2px 0;color:#5B706B\">Mesure</td><td>"
-         + QDateTime::currentDateTime().toString("dd/MM/yyyy à HH:mm") + "</td></tr>";
-    if (r.nb > 0)
-        h += "<tr><td style=\"padding:2px 14px 2px 0;color:#5B706B\">Dernières 24 h</td><td>" + QString::number(r.nb)
-             + " mesures · min " + deg1(r.min) + " · max " + deg1(r.max) + " · moyenne " + deg1(r.moyenne)
-             + " °C · " + QString::number(r.anormales) + " anormale(s)</td></tr>";
-    h += "</table>";
-    h += "<p style=\"background:#FFF4DB;border:1px solid #F0D28A;border-radius:8px;padding:10px 12px;font-size:14px\">"
-         + MesureTemp::conseil(a.espece, t).toHtmlEscaped() + "</p>";
-    h += "<p style=\"font-size:11px;color:#8A9A9E\">Message automatique envoyé par Pet Manager (Smart Pet Care). "
-         "Il s'agit d'une aide à la surveillance, pas d'un diagnostic vétérinaire.</p>";
-    h += "</div></div>";
-    return h;
-}
 } // namespace
 
 TemperatureDialog::TemperatureDialog(const Animal &animal, QWidget *parent)
@@ -931,7 +902,7 @@ TemperatureDialog::TemperatureDialog(const Animal &animal, QWidget *parent)
 {
     setWindowTitle("Température — " + animal.nom);
     setStyleSheet("QDialog { background:#EEF7F5; }");
-    resize(940, 800);
+    resize(940, 740);
 
     m_simTimer = new QTimer(this);
     m_simTimer->setInterval(1500);
@@ -974,7 +945,7 @@ TemperatureDialog::TemperatureDialog(const Animal &animal, QWidget *parent)
     haut->addWidget(m_chart, 1);
     root->addLayout(haut);
 
-    // ---------------------------------------------------------------- simulation
+    // ---------------------------------------------------------------- simulation du capteur
     QVBoxLayout *cc = nullptr;
     QFrame *carteCapteur = carteTemp("SIMULATION DU CAPTEUR (D\u00c9MO)", cc);
     auto *g2 = new QHBoxLayout;
@@ -990,46 +961,25 @@ TemperatureDialog::TemperatureDialog(const Animal &animal, QWidget *parent)
     cc->addLayout(g2);
     root->addWidget(carteCapteur);
 
-    // ---------------------------------------------------------------- enregistrement + alerte email
+    // ---------------------------------------------------------------- mise à jour de la table ANIMAL
     QVBoxLayout *ca = nullptr;
-    QFrame *carteAlerte = carteTemp("ENREGISTREMENT ET ALERTE EMAIL", ca);
+    QFrame *carteBase = carteTemp("MISE À JOUR DE LA BASE (TABLE ANIMAL)", ca);
     auto *l1 = new QHBoxLayout;
-    m_chkSave = new QCheckBox("Enregistrer dans la base toutes les");
+    m_chkSave = new QCheckBox("Mettre à jour TEMPERATURE, ETATTEMP et DATETEMP de l'animal toutes les");
     m_chkSave->setChecked(true);
     m_spinSave = new QSpinBox;
-    m_spinSave->setRange(2, 600);
-    m_spinSave->setValue(10);
+    m_spinSave->setRange(1, 600);
+    m_spinSave->setValue(2);
     m_spinSave->setSuffix(" s");
     l1->addWidget(m_chkSave);
     l1->addWidget(m_spinSave);
     l1->addStretch();
     ca->addLayout(l1);
-    auto *l2 = new QHBoxLayout;
-    m_email = new QLineEdit;
-    m_email->setPlaceholderText("Email du propriétaire ou du vétérinaire (ex. nom@exemple.com)");
-    m_email->setText(!animal.emailProprio.isEmpty() ? animal.emailProprio
-                     : QSettings("PetManager", "SmartPetCare").value("temperature/email").toString());
-    auto *btnTest = new QPushButton("✉  Email de test");
-    btnTest->setObjectName("secondary");
-    l2->addWidget(m_email, 1);
-    l2->addWidget(btnTest);
-    ca->addLayout(l2);
-    auto *l3 = new QHBoxLayout;
-    m_chkMail = new QCheckBox("Envoyer un email si l'anomalie est confirmée (3 mesures de suite). Délai mini entre 2 emails :");
-    m_chkMail->setChecked(true);
-    m_spinDelai = new QSpinBox;
-    m_spinDelai->setRange(1, 120);
-    m_spinDelai->setValue(10);
-    m_spinDelai->setSuffix(" min");
-    l3->addWidget(m_chkMail);
-    l3->addWidget(m_spinDelai);
-    l3->addStretch();
-    ca->addLayout(l3);
-    m_mailStatus = new QLabel;
-    m_mailStatus->setWordWrap(true);
-    m_mailStatus->setStyleSheet("font-size:12px; color:#5B706B; border:none; background:transparent;");
-    ca->addWidget(m_mailStatus);
-    root->addWidget(carteAlerte);
+    m_saveStatus = new QLabel("La base est aussi mise à jour dès que l'état change (Normale / Fièvre / Hypothermie).");
+    m_saveStatus->setWordWrap(true);
+    m_saveStatus->setStyleSheet("font-size:12px; color:#5B706B; border:none; background:transparent;");
+    ca->addWidget(m_saveStatus);
+    root->addWidget(carteBase);
 
     // ---------------------------------------------------------------- historique
     QVBoxLayout *ch = nullptr;
@@ -1062,19 +1012,10 @@ TemperatureDialog::TemperatureDialog(const Animal &animal, QWidget *parent)
     // ---------------------------------------------------------------- connexions
     connect(m_btnStart, &QPushButton::clicked, this, [this] { demarrerArreter(); });
     connect(m_btnFievre, &QPushButton::clicked, this, [this] { basculerFievre(); });
-    connect(btnTest, &QPushButton::clicked, this, [this] { envoyerTest(); });
     connect(btnActu, &QPushButton::clicked, this, [this] { actualiserHistorique(); });
     connect(btnVider, &QPushButton::clicked, this, [this] { viderHistorique(); });
     connect(btnFermer, &QPushButton::clicked, this, &QDialog::accept);
     connect(m_simTimer, &QTimer::timeout, this, [this] { tickSimulation(); });
-    connect(m_email, &QLineEdit::editingFinished, this, [this] {
-        const QString mail = m_email->text().trimmed();
-        QSettings("PetManager", "SmartPetCare").setValue("temperature/email", mail);
-        if (emailValide(mail) && mail != m_animal.emailProprio) {      // mémorisé dans la table ANIMAL
-            m_animal.emailProprio = mail;
-            m_animal.modifierSante();
-        }
-    });
 
     majEtatBoutons();
     actualiserHistorique();
@@ -1082,7 +1023,7 @@ TemperatureDialog::TemperatureDialog(const Animal &animal, QWidget *parent)
 
 void TemperatureDialog::done(int r)
 {
-    arreter();                                    // ferme le port série proprement
+    arreter();
     QDialog::done(r);
 }
 
@@ -1104,6 +1045,8 @@ void TemperatureDialog::demarrerArreter()
     m_simTimer->start();
     m_actif = true;
     m_consecutifs = 0;
+    m_dernierSave = QDateTime();
+    m_dernierEtatSauve.clear();
     m_chart->effacer();
     m_conn->setText("\u25CF Simulation en cours");
     m_conn->setStyleSheet("color:#2E7D52; font-weight:700; border:none; background:transparent;");
@@ -1162,182 +1105,35 @@ void TemperatureDialog::nouvelleMesure(double brute)
     mesure.valeur = t;
     mesure.date   = maintenant;
     mesure.etat   = etat;
+    mesure.source = QStringLiteral("Simulation");
     m_session.append(mesure);
     if (m_session.size() > 600) m_session.removeFirst();
     const QString tend = MesureTemp::tendance(m_animal.espece, m_session);
     m_tendance->setText(tend);
     m_tendance->setVisible(!tend.isEmpty());
 
-    // 3) enregistrement dans Oracle : UPDATE des attributs TEMPERATURE / ETATTEMP / DATETEMP de l'animal
-    //    (périodique, + toujours la 1re mesure anormale)
+    // 3) mise à jour de la table ANIMAL : UPDATE des attributs TEMPERATURE / ETATTEMP / DATETEMP de l'animal
+    //    (périodique, et aussi dès que l'état change)
     const bool echeance = !m_dernierSave.isValid() || m_dernierSave.secsTo(maintenant) >= m_spinSave->value();
-    if (m_chkSave->isChecked() && (echeance || (anormal && m_consecutifs == 1))) {
+    const bool changementEtat = etat != m_dernierEtatSauve;
+    if (m_chkSave->isChecked() && (echeance || changementEtat)) {
         m_dernierSave = maintenant;                               // pas de nouvel essai à chaque mesure
+        m_dernierEtatSauve = etat;
         const QString err = MesureTemp::controleSaisie(t);
         if (err.isEmpty() && m_animal.modifierTemperature(t, etat)) {
-            actualiserHistorique();
+            m_saveStatus->setText(QString("✔ Table ANIMAL mise à jour : TEMPERATURE = %1 °C, ETATTEMP = %2 (%3)")
+                                      .arg(deg1(t), etat, maintenant.toString("HH:mm:ss")));
+            m_saveStatus->setStyleSheet("font-size:12px; color:#2E7D52; font-weight:700; border:none; background:transparent;");
         } else {
-            m_conn->setText("⚠ Enregistrement impossible : " + (err.isEmpty() ? Animal::derniereErreur() : err));
-            m_conn->setStyleSheet("color:#C0392B; font-weight:700; border:none; background:transparent;");
+            m_saveStatus->setText("⚠ Mise à jour impossible : " + (err.isEmpty() ? Animal::derniereErreur() : err));
+            m_saveStatus->setStyleSheet("font-size:12px; color:#C0392B; font-weight:700; border:none; background:transparent;");
         }
     }
 
-    // 4) alerte email si l'anomalie est confirmée
-    if (anormal && m_consecutifs >= 3 && m_chkMail->isChecked())
-        envoyerAlerte(t, etat);
+    actualiserHistorique();
 }
 
-void TemperatureDialog::envoyerAlerte(double t, const QString &etat)
-{
-    const QDateTime maintenant = QDateTime::currentDateTime();
-    if (m_dernierMail.isValid() && m_dernierMail.secsTo(maintenant) < m_spinDelai->value() * 60)
-        return;                                                   // trop tôt : un seul email par période
-    const QString dest = m_email->text().trimmed();
-    if (!emailValide(dest)) {
-        m_mailStatus->setText("⚠ Anomalie détectée mais adresse email invalide : alerte non envoyée.");
-        m_mailStatus->setStyleSheet("font-size:12px; color:#C0392B; font-weight:700; border:none; background:transparent;");
-        return;
-    }
-    m_dernierMail = maintenant;       // même en cas d'échec : évite de figer l'interface à chaque mesure
-
-    const QString sujet = QString("Alerte Pet Manager : %1 (%2) - %3 %4 °C")
-                              .arg(m_animal.nom, m_animal.id, MesureTemp::libelleEtat(etat), deg1(t));
-    const QString corps = corpsAlerteHtml(m_animal, t, etat, MesureTemp::resumer(m_session));
-
-    m_mailStatus->setText("\u2709 Envoi de l'email d'alerte en cours\u2026");
-    m_mailStatus->setStyleSheet("font-size:12px; color:#5B706B; border:none; background:transparent;");
-    EmailSender::envoyerAsync(this, dest, sujet, corps, [this, dest, maintenant](bool ok, QString err) {
-        if (ok) {
-            m_mailStatus->setText("\u2709 Email d'alerte envoy\u00e9 \u00e0 " + dest + " \u00e0 " + maintenant.toString("HH:mm:ss") + ".");
-            m_mailStatus->setStyleSheet("font-size:12px; color:#2E7D52; font-weight:700; border:none; background:transparent;");
-        } else {
-            m_mailStatus->setText("\u26A0 Email non envoy\u00e9 : " + err);
-            m_mailStatus->setStyleSheet("font-size:12px; color:#C0392B; font-weight:700; border:none; background:transparent;");
-        }
-    });
-}
-
-void TemperatureDialog::envoyerTest()
-{
-    const QString dest = m_email->text().trimmed();
-    if (!emailValide(dest)) {
-        QMessageBox::warning(this, "Email", "Saisissez d'abord une adresse email valide.");
-        return;
-    }
-    QSettings("PetManager", "SmartPetCare").setValue("temperature/email", dest);
-    m_mailStatus->setText("\u2709 Envoi de l'email de test en cours\u2026");
-    m_mailStatus->setStyleSheet("font-size:12px; color:#5B706B; border:none; background:transparent;");
-    const QString nomEsc = m_animal.nom.toHtmlEscaped();
-    const QString especeEsc = m_animal.espece.toHtmlEscaped();
-    const QString destEsc = dest.toHtmlEscaped();
-
-    // اعتمد درجة الحرارة المتاحة (أو بدّلها بمتغيّر القياس الحقيقي متاعك كان عندك متغير آخر)
-    const double tempVal = m_animal.temperature;
-    const QString tempStr = QString::number(tempVal, 'f', 1).replace('.', ',');
-
-    // تقدير مبدئي لحالة الحرارة (للحيوانات العادية؛ يتعدّل تلقائياً حسب الفصيلة)
-    const double seuilHaut = (m_animal.espece.toLower().contains("chat")) ? 39.2 : 39.2;
-    const bool estAnormale = (tempVal > seuilHaut);
-
-    const QString sujet = estAnormale
-                              ? QString::fromUtf8("Alerte Température — %1 (%2 °C) | PetManager").arg(m_animal.nom, tempStr)
-                              : QString::fromUtf8("Suivi Température — %1 (%2 °C) | PetManager").arg(m_animal.nom, tempStr);
-
-    const QString couleurPrincipale = estAnormale ? "#B91C1C" : "#0F766E";
-    const QString couleurFondBadge   = estAnormale ? "#FEF2F2" : "#F0FDFA";
-    const QString couleurBordBadge   = estAnormale ? "#FECACA" : "#99F6E4";
-    const QString statutTexte        = estAnormale
-                                    ? QString::fromUtf8("Température élevée — Surveillance requise")
-                                    : QString::fromUtf8("Température normale — État stable");
-
-    const QString messageAction = estAnormale
-                                      ? QString::fromUtf8(
-                                            "Une élévation de température a été relevée chez <b>%1</b>. "
-                                            "Nous vous invitons à <b>préparer votre animal</b> (carnet de santé, laisse ou caisse de transport) "
-                                            "en prévision d'un contrôle ou d'une consultation vétérinaire si la hausse persiste. "
-                                            "En attendant, maintenez-le au calme, dans un endroit frais, et mettez de l'eau fraîche à sa disposition."
-                                            ).arg(nomEsc)
-                                      : QString::fromUtf8(
-                                            "La température relevée pour <b>%1</b> se situe dans une plage normale. "
-                                            "Aucun signe d'alerte particulier n'est à signaler à cet instant. "
-                                            "Continuez d'assurer son hydratation habituelle et un suivi régulier."
-                                            ).arg(nomEsc);
-
-    const QString corpsHtml = QString::fromUtf8(
-                                  "<div style='font-family:Segoe UI,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;"
-                                  "background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;'>"
-                                  "<div style='background:%1;color:#ffffff;padding:20px 24px;'>"
-                                  "<div style='font-size:11px;letter-spacing:1.2px;text-transform:uppercase;opacity:0.88;'>"
-                                  "PetManager • Suivi Clinique &amp; Prévention"
-                                  "</div>"
-                                  "<h2 style='margin:6px 0 2px;font-size:20px;font-weight:600;'>"
-                                  "Rapport de Température — %2"
-                                  "</h2>"
-                                  "<div style='font-size:13px;opacity:0.92;'>Espèce : %3</div>"
-                                  "</div>"
-
-                                  "<div style='padding:22px 24px;color:#1f2937;font-size:14px;line-height:1.6;'>"
-                                  "<p style='margin:0 0 16px;'>Bonjour,</p>"
-
-                                  "<div style='background:%4;border:1px solid %5;border-radius:10px;padding:14px 16px;margin-bottom:18px;'>"
-                                  "<div style='font-size:12px;font-weight:700;color:%1;text-transform:uppercase;letter-spacing:0.5px;'>"
-                                  "%6"
-                                  "</div>"
-                                  "<div style='font-size:26px;font-weight:700;color:#111827;margin-top:4px;'>"
-                                  "%7 °C"
-                                  "</div>"
-                                  "</div>"
-
-                                  "<p style='margin:0 0 18px;'>%8</p>"
-
-                                  "<table style='width:100%%;border-collapse:collapse;font-size:13px;border-top:1px solid #f3f4f6;'>"
-                                  "<tr>"
-                                  "<td style='padding:8px 4px;color:#6b7280;border-bottom:1px solid #f3f4f6;'>Animal concerné</td>"
-                                  "<td style='padding:8px 4px;color:#111827;font-weight:600;border-bottom:1px solid #f3f4f6;text-align:right;'>%2</td>"
-                                  "</tr>"
-                                  "<tr>"
-                                  "<td style='padding:8px 4px;color:#6b7280;border-bottom:1px solid #f3f4f6;'>Température mesurée</td>"
-                                  "<td style='padding:8px 4px;color:#111827;font-weight:600;border-bottom:1px solid #f3f4f6;text-align:right;'>%7 °C</td>"
-                                  "</tr>"
-                                  "<tr>"
-                                  "<td style='padding:8px 4px;color:#6b7280;'>Adresse de notification</td>"
-                                  "<td style='padding:8px 4px;color:#111827;font-weight:600;text-align:right;'>%9</td>"
-                                  "</tr>"
-                                  "</table>"
-                                  "</div>"
-
-                                  "<div style='background:#f9fafb;padding:14px 24px;border-top:1px solid #e5e7eb;"
-                                  "font-size:12px;color:#6b7280;line-height:1.5;'>"
-                                  "Notification générée par <b>PetManager</b>. Ce message a un rôle d'information et de suivi "
-                                  "et ne remplace pas l'avis direct d'un vétérinaire."
-                                  "</div>"
-                                  "</div>"
-                                  ).arg(
-                                      couleurPrincipale,
-                                      nomEsc,
-                                      especeEsc,
-                                      couleurFondBadge,
-                                      couleurBordBadge,
-                                      statutTexte,
-                                      tempStr,
-                                      messageAction,
-                                      destEsc
-                                      );
-
-    EmailSender::envoyerAsync(this, dest, sujet, corpsHtml,
-                              [this, dest](bool ok, QString err) {
-                                  if (ok) {
-                                      m_mailStatus->setText(QString::fromUtf8("\u2709 Rapport envoyé à %1.").arg(dest));
-                                      m_mailStatus->setStyleSheet("font-size:12px; color:#2E7D52; font-weight:700; border:none; background:transparent;");
-                                  } else {
-                                      m_mailStatus->setText(QString::fromUtf8("\u26A0 Échec de l'envoi : %1").arg(err));
-                                      m_mailStatus->setStyleSheet("font-size:12px; color:#C0392B; font-weight:700; border:none; background:transparent;");
-                                  }
-                              }
-                              );
-}
-
-// ------------------------------------------------------------ historique
+// ------------------------------------------------------------ historique de la séance
 void TemperatureDialog::actualiserHistorique()
 {
     const int nb = qMin(50, int(m_session.size()));
@@ -1352,7 +1148,7 @@ void TemperatureDialog::actualiserHistorique()
         m_table->setItem(i, 0, new QTableWidgetItem(m.date.toString("dd/MM/yyyy HH:mm:ss")));
         m_table->setItem(i, 1, cTemp);
         m_table->setItem(i, 2, cEtat);
-        m_table->setItem(i, 3, new QTableWidgetItem("Simulation"));
+        m_table->setItem(i, 3, new QTableWidgetItem(m.source));
     }
     const MesureTemp::Resume r = MesureTemp::resumer(m_session);
     if (r.nb == 0)
@@ -2173,4 +1969,491 @@ void CarnetDialog::envoyerRappel()
     EmailSender::envoyerAsync(this, dest, sujet, corps, [this, dest](bool ok, QString err) {
         m_info->setText(ok ? "\u2709 Rappel envoy\u00e9 \u00e0 " + dest + "." : "\u26A0 Email non envoy\u00e9 : " + err);
     });
+}
+
+// =====================================================================
+//  RATION INTELLIGENTE (Smart Feeding)
+// =====================================================================
+namespace {
+// coefficients du besoin energetique (x RER) par stade de vie, energie de l'aliment, nombre de repas
+struct CoefEnergie { double bebe, jeune, adulte, senior; double kcal100; int repasAdulte; };
+
+const CoefEnergie &coefPour(const QString &espece)
+{
+    static const CoefEnergie chien { 3.0, 2.0, 1.6, 1.4, 360.0, 2 };
+    static const CoefEnergie chat  { 2.5, 2.0, 1.2, 1.1, 400.0, 3 };
+    static const CoefEnergie lapin { 2.5, 2.0, 1.5, 1.3, 270.0, 2 };
+    static const CoefEnergie autre { 2.0, 1.8, 1.4, 1.2, 350.0, 2 };
+    const QString e = espece.trimmed().toLower();
+    if (e == QLatin1String("chien")) return chien;
+    if (e == QLatin1String("chat"))  return chat;
+    if (e == QLatin1String("lapin")) return lapin;
+    return autre;
+}
+
+QString fmtDec(double v, int d = 1) { return QString::number(v, 'f', d).replace('.', ','); }
+} // namespace
+
+double Ration::kcalAlimentDefaut(const QString &espece)
+{
+    return coefPour(espece).kcal100;
+}
+
+int Ration::grammesParJour(double kcalPour100g) const
+{
+    return kcalPour100g > 0 ? qRound(kcalJour / kcalPour100g * 100.0) : 0;
+}
+
+int Ration::grammesParRepas(double kcalPour100g) const
+{
+    return repas > 0 ? qRound(double(grammesParJour(kcalPour100g)) / repas) : 0;
+}
+
+Ration Ration::calculer(const Animal &a, const QHash<QString, QPair<double,int>> &moyennesParRace)
+{
+    Ration r;
+    if (a.poids <= 0) {
+        r.erreur = QStringLiteral("Poids non renseign\u00e9 : modifiez l'animal pour calculer sa ration.");
+        return r;
+    }
+    const CoefEnergie &c = coefPour(a.espece);
+    const int mois = a.ageMois();
+    r.categorie = a.categorieAge();
+
+    // 1) coefficient selon le stade de vie
+    QString stade;
+    if (r.categorie == QLatin1String("Senior")) {
+        r.facteur = c.senior;  r.repas = c.repasAdulte;  stade = QStringLiteral("senior");
+    } else if (mois < 4) {
+        r.facteur = c.bebe;    r.repas = 4;              stade = QStringLiteral("tr\u00e8s jeune (moins de 4 mois)");
+    } else if (r.categorie != QLatin1String("Adulte")) {
+        r.facteur = c.jeune;   r.repas = 3;              stade = QStringLiteral("en croissance");
+    } else {
+        r.facteur = c.adulte;  r.repas = c.repasAdulte;  stade = QStringLiteral("adulte");
+    }
+
+    // 2) poids par rapport a la moyenne des adultes de la meme race (si au moins 3 adultes)
+    r.poidsReference = a.poids;
+    const auto it = moyennesParRace.constFind(a.espece.toUpper() + "|" + a.race.trimmed().toUpper());
+    if (mois >= 12 && it != moyennesParRace.constEnd() && it.value().second >= 3 && it.value().first > 0) {
+        r.refRaceConnue = true;
+        r.moyenneRace = it.value().first;
+        r.ecartRace = (a.poids - r.moyenneRace) / r.moyenneRace;
+    }
+    if (r.refRaceConnue && r.ecartRace >= 0.20) {
+        r.poidsReference = r.moyenneRace;      // on nourrit le poids ideal, pas le surpoids
+        r.alertes << QStringLiteral("\u26A0 <b>Surpoids</b> : %1 kg, soit +%2 % par rapport \u00e0 la moyenne de la race (%3 kg). "
+                                    "La ration est calcul\u00e9e sur le poids de r\u00e9f\u00e9rence de la race ; un avis v\u00e9t\u00e9rinaire est conseill\u00e9.")
+                         .arg(fmtDec(a.poids), QString::number(qRound(r.ecartRace * 100)), fmtDec(r.moyenneRace));
+    } else if (r.refRaceConnue && r.ecartRace <= -0.20) {
+        r.alertes << QStringLiteral("\u26A0 <b>Poids trop bas</b> : %1 kg, soit %2 % par rapport \u00e0 la moyenne de la race (%3 kg). "
+                                    "Consultez un v\u00e9t\u00e9rinaire avant d'augmenter la ration.")
+                         .arg(fmtDec(a.poids), QString::number(qRound(r.ecartRace * 100)), fmtDec(r.moyenneRace));
+    }
+
+    // 3) etat de l'animal : surveillance = ration allegee
+    if (a.statut == QLatin1String("Surveillance")) {
+        r.coeffStatut = 0.85;
+        r.alertes << QStringLiteral("\u26A0 Animal sous <b>surveillance</b> : ration all\u00e9g\u00e9e de 15 %. Demandez l'avis du v\u00e9t\u00e9rinaire.");
+    }
+    if (a.aTemperature && a.dateTemp.isValid() && a.dateTemp >= QDateTime::currentDateTime().addDays(-1)
+        && !a.etatTemp.isEmpty() && a.etatTemp != QLatin1String("Normale")) {
+        r.alertes << QStringLiteral("\U0001F321 Temp\u00e9rature anormale mesur\u00e9e dans les derni\u00e8res 24 h : l'app\u00e9tit peut baisser. "
+                                    "Fractionnez en petits repas et laissez de l'eau fra\u00eeche \u00e0 disposition.");
+    }
+
+    // 4) formule : RER = 70 x poids^0,75, puis coefficients
+    r.rer = 70.0 * std::pow(r.poidsReference, 0.75);
+    r.kcalJour = r.rer * r.facteur * r.coeffStatut;
+
+    r.details << QStringLiteral("Besoin au repos : RER = 70 &times; %1 kg<sup>0,75</sup> = <b>%2 kcal</b>")
+                     .arg(fmtDec(r.poidsReference), fmtDec(r.rer, 0));
+    r.details << QStringLiteral("Stade de vie : %1 (%2) &rarr; coefficient &times; %3")
+                     .arg(r.categorie.toHtmlEscaped(), stade, fmtDec(r.facteur, 1));
+    if (r.coeffStatut != 1.0)
+        r.details << QStringLiteral("Surveillance &rarr; ration all\u00e9g\u00e9e &times; %1").arg(fmtDec(r.coeffStatut, 2));
+    r.details << QStringLiteral("Besoin journalier : <b>%1 kcal</b>").arg(fmtDec(r.kcalJour, 0));
+    return r;
+}
+
+// ------------------------------------------------------------------ jauge coloree
+JaugeRation::JaugeRation(QWidget *parent) : QWidget(parent)
+{
+    setMinimumHeight(120);
+}
+
+void JaugeRation::setData(int repas, int grammesParRepas, bool refConnue, double ecart)
+{
+    m_repas = qMax(1, repas);
+    m_grammes = grammesParRepas;
+    m_ref = refConnue;
+    m_ecart = ecart;
+    update();
+}
+
+void JaugeRation::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const double w = width();
+    QFont base = p.font();
+
+    // ---- ligne 1 : repartition de la ration sur la journee
+    QFont f1 = base; f1.setPixelSize(11); f1.setBold(true);
+    p.setFont(f1);
+    p.setPen(QColor("#5B706B"));
+    p.drawText(QRectF(0, 0, w, 16), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("R\u00c9PARTITION SUR LA JOURN\u00c9E"));
+    const double gap = 6.0;
+    const double segW = (w - gap * (m_repas - 1)) / m_repas;
+    for (int i = 0; i < m_repas; ++i) {
+        const QRectF r(i * (segW + gap), 20, segW, 34);
+        QLinearGradient g(r.topLeft(), r.bottomLeft());
+        const int t = m_repas > 1 ? i * 40 / (m_repas - 1) : 0;
+        g.setColorAt(0, QColor("#2F7F73").lighter(100 + t));
+        g.setColorAt(1, QColor("#276C62").lighter(100 + t));
+        p.setPen(Qt::NoPen);
+        p.setBrush(g);
+        p.drawRoundedRect(r, 9, 9);
+        p.setPen(Qt::white);
+        p.drawText(r, Qt::AlignCenter, QString("Repas %1 : %2 g").arg(i + 1).arg(m_grammes));
+    }
+
+    // ---- ligne 2 : poids par rapport a la moyenne de la race
+    p.setPen(QColor("#5B706B"));
+    p.drawText(QRectF(0, 66, w, 16), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("POIDS PAR RAPPORT \u00c0 LA RACE"));
+    const QRectF bar(0, 88, w, 14);
+    if (!m_ref) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#E3ECEA"));
+        p.drawRoundedRect(bar, 7, 7);
+        QFont f2 = base; f2.setPixelSize(11);
+        p.setFont(f2);
+        p.setPen(QColor("#5B706B"));
+        p.drawText(QRectF(0, 106, w, 16), Qt::AlignLeft | Qt::AlignVCenter,
+                   QStringLiteral("R\u00e9f\u00e9rence indisponible (moins de 3 adultes de la m\u00eame race)"));
+        return;
+    }
+    // echelle de -40 % a +40 % : vert (+-10 %), orange (10 a 25 %), rouge (au-dela)
+    struct Zone { double debut, fin; const char *couleur; };
+    const Zone zones[] = { {-40, -25, "#D9534F"}, {-25, -10, "#E8A33D"}, {-10, 10, "#4CAF7A"},
+                           {10, 25, "#E8A33D"},   {25, 40, "#D9534F"} };
+    p.setPen(Qt::NoPen);
+    for (const Zone &z : zones) {
+        const double x1 = (z.debut + 40) / 80.0 * w, x2 = (z.fin + 40) / 80.0 * w;
+        p.setBrush(QColor(z.couleur));
+        p.drawRect(QRectF(x1, bar.top(), x2 - x1, bar.height()));
+    }
+    const double pct = qBound(-40.0, m_ecart * 100.0, 40.0);
+    const double x = (pct + 40) / 80.0 * w;
+    QPainterPath tri;
+    tri.moveTo(x, bar.top() - 1);
+    tri.lineTo(x - 7, bar.top() - 11);
+    tri.lineTo(x + 7, bar.top() - 11);
+    tri.closeSubpath();
+    p.setBrush(QColor("#1E2B30"));
+    p.drawPath(tri);
+    QFont f2 = base; f2.setPixelSize(11);
+    p.setFont(f2);
+    p.setPen(QColor("#33454B"));
+    p.drawText(QRectF(0, 106, w, 16), Qt::AlignLeft | Qt::AlignVCenter,
+               QString("%1%2 % par rapport \u00e0 la moyenne de la race").arg(m_ecart >= 0 ? QStringLiteral("+") : QString()).arg(qRound(m_ecart * 100)));
+}
+
+// ------------------------------------------------------------------ fenetre « Ration intelligente »
+RationDialog::RationDialog(const Animal &animal, QWidget *parent) : QDialog(parent), m_animal(animal)
+{
+    setWindowTitle("Ration intelligente \u2014 " + animal.nom);
+    setStyleSheet("QDialog { background:#EEF7F5; }");
+    resize(720, 640);
+
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(16, 14, 16, 14);
+    root->setSpacing(10);
+    auto *titre = new QLabel(QString("\U0001F37D  Ration intelligente de <b>%1</b> (%2) \u2014 %3")
+                                 .arg(animal.nom.toHtmlEscaped(), animal.id, animal.espece.toHtmlEscaped()));
+    titre->setStyleSheet("font-size:16px; font-weight:800; color:#1F5F54;");
+    root->addWidget(titre);
+
+    auto *btnClose = new QPushButton("Fermer");
+    btnClose->setStyleSheet("QPushButton { background:#E3F1EE; color:#2F7F73; border:1px solid #CFE5E0; border-radius:8px; padding:8px 18px; font-weight:700; }"
+                            "QPushButton:hover { background:#D3EAE5; }");
+    connect(btnClose, &QPushButton::clicked, this, &QDialog::accept);
+
+    m_ration = Ration::calculer(animal, Animal::poidsMoyenParRace());
+    if (!m_ration.valide()) {
+        auto *err = new QLabel("\u26A0 " + m_ration.erreur);
+        err->setWordWrap(true);
+        err->setStyleSheet("font-size:13px; color:#C0392B;");
+        root->addWidget(err);
+        root->addStretch();
+        auto *hb = new QHBoxLayout;
+        hb->addStretch();
+        hb->addWidget(btnClose);
+        root->addLayout(hb);
+        return;
+    }
+
+    // ---- besoin energetique (formule)
+    QVBoxLayout *cb = nullptr;
+    QFrame *carteBesoin = carte("BESOIN \u00c9NERG\u00c9TIQUE JOURNALIER", cb);
+    m_besoin = new QLabel;
+    m_besoin->setStyleSheet("font-size:26px; font-weight:800; color:#2F7F73; border:none; background:transparent;");
+    m_calcul = new QLabel;
+    m_calcul->setTextFormat(Qt::RichText);
+    m_calcul->setWordWrap(true);
+    m_calcul->setStyleSheet("font-size:12px; color:#33454B; border:none; background:transparent;");
+    cb->addWidget(m_besoin);
+    cb->addWidget(m_calcul);
+    root->addWidget(carteBesoin);
+
+    // ---- ration en grammes
+    QVBoxLayout *cr = nullptr;
+    QFrame *carteRation = carte("RATION QUOTIDIENNE", cr);
+    auto *ligne = new QHBoxLayout;
+    auto *lblAliment = new QLabel("\u00c9nergie de l'aliment :");
+    lblAliment->setStyleSheet("font-size:12px; color:#33454B; border:none; background:transparent;");
+    m_kcal100 = new QDoubleSpinBox;
+    m_kcal100->setRange(100.0, 600.0);
+    m_kcal100->setSingleStep(5.0);
+    m_kcal100->setDecimals(0);
+    m_kcal100->setSuffix(" kcal / 100 g");
+    m_kcal100->setValue(Ration::kcalAlimentDefaut(animal.espece));
+    ligne->addWidget(lblAliment);
+    ligne->addWidget(m_kcal100);
+    ligne->addStretch();
+    cr->addLayout(ligne);
+    m_quantite = new QLabel;
+    m_quantite->setTextFormat(Qt::RichText);
+    m_quantite->setWordWrap(true);
+    m_quantite->setStyleSheet("font-size:14px; color:#1E2B30; border:none; background:transparent;");
+    cr->addWidget(m_quantite);
+    m_jauge = new JaugeRation;
+    cr->addWidget(m_jauge);
+    root->addWidget(carteRation);
+
+    // ---- alertes et conseil
+    QVBoxLayout *ca = nullptr;
+    QFrame *carteAlertes = carte("ALERTES ET CONSEILS", ca);
+    m_alertes = new QLabel;
+    m_alertes->setTextFormat(Qt::RichText);
+    m_alertes->setWordWrap(true);
+    m_alertes->setStyleSheet("font-size:12px; color:#33454B; border:none; background:transparent;");
+    m_conseil = new QLabel;
+    m_conseil->setWordWrap(true);
+    m_conseil->setStyleSheet("font-size:12px; color:#5B706B; border:none; background:transparent;");
+    ca->addWidget(m_alertes);
+    ca->addWidget(m_conseil);
+    root->addWidget(carteAlertes);
+    root->addStretch();
+
+    auto *hb = new QHBoxLayout;
+    hb->addStretch();
+    hb->addWidget(btnClose);
+    root->addLayout(hb);
+
+    connect(m_kcal100, &QDoubleSpinBox::valueChanged, this, [this](double) { actualiser(); });
+    actualiser();
+}
+
+void RationDialog::actualiser()
+{
+    const double k = m_kcal100->value();
+    const bool lapin = m_animal.espece.compare(QLatin1String("Lapin"), Qt::CaseInsensitive) == 0;
+    const QString aliment = lapin ? QStringLiteral("de granul\u00e9s") : QStringLiteral("de croquettes");
+
+    m_besoin->setText(QString("%1 kcal / jour").arg(m_ration.kcalJour, 0, 'f', 0));
+    m_calcul->setText(m_ration.details.join("<br>"));
+    m_quantite->setText(QString("<b style='font-size:22px; color:#2F7F73'>%1 g</b> %2 par jour, en <b>%3 repas</b> de <b>%4 g</b>")
+                            .arg(m_ration.grammesParJour(k)).arg(aliment).arg(m_ration.repas).arg(m_ration.grammesParRepas(k)));
+    m_jauge->setData(m_ration.repas, m_ration.grammesParRepas(k), m_ration.refRaceConnue, m_ration.ecartRace);
+
+    if (m_ration.alertes.isEmpty())
+        m_alertes->setText(QStringLiteral("<span style='color:#2E7D52'><b>\u2714 Aucune alerte</b> : poids et \u00e9tat de sant\u00e9 compatibles avec une ration normale.</span>"));
+    else
+        m_alertes->setText(m_ration.alertes.join("<br><br>"));
+
+    m_conseil->setText(lapin
+        ? QStringLiteral("Le foin reste \u00e0 volont\u00e9 (base de l'alimentation) : cette ration concerne les granul\u00e9s. Eau fra\u00eeche en permanence.")
+        : QStringLiteral("Eau fra\u00eeche \u00e0 volont\u00e9. Pesez l'animal r\u00e9guli\u00e8rement et ajustez la ration si son poids \u00e9volue (valeur indicative, pas un avis v\u00e9t\u00e9rinaire)."));
+}
+
+
+// =====================================================================
+//  PetAI Ask : assistant interactif (Google Gemini) + moteur local de secours
+// =====================================================================
+
+// Moteur local (sans Internet, sans clé) : quelques questions fréquentes par mots-clés.
+QString Animal::reponseLocale(const QString &question, const QVector<Animal> &tous)
+{
+    const QString q = question.trimmed().toLower();
+
+    // filtre éventuel sur l'espèce citée dans la question
+    QString espece;
+    for (const QString &e : QStringList{ "chien", "chat", "lapin" })
+        if (q.contains(e)) { espece = e; break; }
+    QVector<Animal> liste;
+    for (const Animal &a : tous)
+        if (espece.isEmpty() || a.espece.compare(espece, Qt::CaseInsensitive) == 0)
+            liste.append(a);
+    const QString portee = espece.isEmpty() ? QStringLiteral("de l'ensemble du cheptel")
+                                            : QStringLiteral("des %1s").arg(espece);
+
+    if (liste.isEmpty())
+        return QStringLiteral("Aucun animal enregistr\u00e9 pour cette recherche.");
+
+    if (q.contains("surveillance") || q.contains("malade") || q.contains("alerte")) {
+        QStringList res;
+        for (const Animal &a : liste)
+            if (a.statut != QStringLiteral("En bonne sant\u00e9"))
+                res << QStringLiteral("<b>%1</b> (%2)").arg(a.nom.toHtmlEscaped(), a.espece.toHtmlEscaped());
+        return res.isEmpty() ? QStringLiteral("Tous les animaux sont actuellement en bonne sant\u00e9 !")
+                             : QStringLiteral("Animal(aux) n\u00e9cessitant un suivi : ") + res.join(", ");
+    }
+    if (q.contains("poids") || q.contains("moyenne")) {
+        double somme = 0;
+        for (const Animal &a : liste) somme += a.poids;
+        return QStringLiteral("Le poids moyen %1 est de <b>%2 kg</b>.")
+                .arg(portee).arg(somme / liste.size(), 0, 'f', 1);
+    }
+    if (q.contains(QStringLiteral("\u00e2g\u00e9")) || q.contains("doyen") || q.contains("plus grand")) {
+        Animal doyen = liste.first();
+        for (const Animal &a : liste)
+            if (a.naissance < doyen.naissance) doyen = a;
+        return QStringLiteral("L'animal le plus \u00e2g\u00e9 est <b>%1</b> (%2, n\u00e9 le %3).")
+                .arg(doyen.nom.toHtmlEscaped(), doyen.espece.toHtmlEscaped(),
+                     doyen.naissance.toString("dd/MM/yyyy"));
+    }
+    return QStringLiteral("Je n'ai pas compris la question en mode local (%1 animal(aux) enregistr\u00e9s). "
+                          "Essayez : \u00ab Qui est sous surveillance ? \u00bb, \u00ab Poids moyen des chiens ? \u00bb "
+                          "ou \u00ab Quel est l'animal le plus \u00e2g\u00e9 ? \u00bb.").arg(tous.size());
+}
+
+// Prompt envoyé à Gemini : les données réelles des animaux + des consignes strictes.
+// (l'e-mail du propriétaire n'est volontairement PAS envoyé)
+QString Animal::construirePromptIA(const QString &question, const QVector<Animal> &tous)
+{
+    QMap<QString, int> parEspece, parStatut;
+    for (const Animal &a : tous) { ++parEspece[a.espece]; ++parStatut[a.statut]; }
+    QStringList resEsp, resSta;
+    for (auto it = parEspece.constBegin(); it != parEspece.constEnd(); ++it)
+        resEsp << QString("%1 : %2").arg(it.key()).arg(it.value());
+    for (auto it = parStatut.constBegin(); it != parStatut.constEnd(); ++it)
+        resSta << QString("%1 : %2").arg(it.key()).arg(it.value());
+
+    const auto date = [](const QDate &d) { return d.isValid() ? d.toString("dd/MM/yyyy") : QString("-"); };
+
+    QString lignes;
+    int n = 0;
+    for (const Animal &a : tous) {
+        if (++n > 300) break;
+        const QString temp = a.aTemperature
+            ? QString("%1 °C (%2, %3)").arg(a.temperature, 0, 'f', 1).arg(a.etatTemp, a.dateTemp.toString("dd/MM/yyyy HH:mm"))
+            : QString("non mesurée");
+        lignes += QString("%1 | %2 | %3 | %4 | %5 | né le %6 | %7 mois | %8 kg | temp : %9 | vaccin : %10 | rappel : %11 | vermifuge : %12\n")
+                      .arg(a.nom, a.espece, a.race, a.sexe, a.statut)
+                      .arg(date(a.naissance))
+                      .arg(a.ageMois())
+                      .arg(a.poids, 0, 'f', 1)
+                      .arg(temp, date(a.dateVaccin), date(a.rappelVaccin), date(a.dateVermifuge));
+    }
+    if (lignes.isEmpty()) lignes = "(aucun animal enregistré)\n";
+
+    return QString(
+        "Tu es PetAI, l'assistant du centre vétérinaire Pet Manager. Nous sommes le %1.\n"
+        "Tu réponds aux questions du personnel sur les animaux du centre.\n\n"
+        "Résumé : %2 animaux au total. Par espèce -> %3. Par statut -> %4.\n\n"
+        "Liste complète des animaux (nom | espèce | race | sexe | statut | naissance | âge | poids | température | vaccin | rappel | vermifuge) :\n%5\n"
+        "Consignes :\n"
+        "1. Réponds UNIQUEMENT à partir des données ci-dessus. N'invente aucun animal ni aucune valeur ; "
+        "si l'information n'existe pas dans les données, dis-le clairement.\n"
+        "2. Fais les calculs (moyennes, comptages, tris) avec soin sur les données fournies.\n"
+        "3. Tu ne poses pas de diagnostic médical : pour une question de santé, donne une information générale "
+        "et rappelle que l'avis d'un vétérinaire reste nécessaire.\n"
+        "4. Si la question n'a aucun rapport avec les animaux du centre, explique poliment que tu ne peux aider que sur ce sujet.\n"
+        "5. Réponse courte et claire (5 phrases maximum, ou une liste de 8 lignes maximum), en texte simple. "
+        "Tu peux mettre les noms d'animaux en **gras**. Pas de titres, pas de tableaux.\n"
+        "6. Réponds dans la langue de la question (français par défaut).\n\n"
+        "Question de l'utilisateur :\n\"\"\"\n%6\n\"\"\"")
+        .arg(QDate::currentDate().toString("dd/MM/yyyy"))
+        .arg(tous.size())
+        .arg(resEsp.isEmpty() ? QString("-") : resEsp.join(", "))
+        .arg(resSta.isEmpty() ? QString("-") : resSta.join(", "))
+        .arg(lignes, question.trimmed());
+}
+
+// texte brut de Gemini -> HTML simple pour le QLabel (échappement, **gras**, puces, retours à la ligne)
+static QString texteIAVersHtml(const QString &brut)
+{
+    QString h = brut.trimmed().toHtmlEscaped();
+    h.replace(QRegularExpression("\\*\\*(.+?)\\*\\*"), "<b>\\1</b>");
+    h.replace(QRegularExpression("^\\s*[\\*\\-]\\s+", QRegularExpression::MultilineOption), "&bull; ");
+    h.replace("\r\n", "\n");
+    h.replace("\n", "<br>");
+    return h;
+}
+
+Animal::ReponseIA Animal::questionnerIA(const QString &question, const QVector<Animal> &tous)
+{
+    ReponseIA r;
+
+    // Même clé et même modèle que le module Stock (fichier petmanager.ini, section [ia])
+    const QString cle = Produit::cleApiIA().trimmed();
+    if (cle.isEmpty()) {
+        r.texte = reponseLocale(question, tous);
+        r.avertissement = QStringLiteral("cl\u00e9 IA absente : renseignez-la dans les param\u00e8tres du module Stock");
+        return r;
+    }
+    QString modele = Produit::modeleIA().trimmed();
+    if (modele.isEmpty()) modele = QStringLiteral("gemini-flash-latest");
+
+    // Requête envoyée à l'API Gemini (réponse en texte libre)
+    const QJsonObject partie{{"text", construirePromptIA(question, tous)}};
+    const QJsonObject message{{"role", "user"}, {"parts", QJsonArray{partie}}};
+    const QJsonObject generation{{"temperature", 0.3}};
+    const QJsonObject corps{{"contents", QJsonArray{message}}, {"generationConfig", generation}};
+
+    QNetworkRequest requete(QUrl(QStringLiteral("https://generativelanguage.googleapis.com/v1beta/models/")
+                                 + modele + QStringLiteral(":generateContent")));
+    requete.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    requete.setRawHeader("x-goog-api-key", cle.toUtf8());
+    requete.setTransferTimeout(30000);   // 30 s maximum
+
+    // Attente de la réponse : la boucle locale garde l'interface affichée
+    QNetworkAccessManager reseau;
+    QNetworkReply *reponse = reseau.post(requete, QJsonDocument(corps).toJson(QJsonDocument::Compact));
+    QEventLoop boucle;
+    QObject::connect(reponse, &QNetworkReply::finished, &boucle, &QEventLoop::quit);
+    if (!reponse->isFinished())
+        boucle.exec();
+
+    const QByteArray donnees = reponse->readAll();
+    QString erreurIA;
+    if (reponse->error() == QNetworkReply::NoError) {
+        const QJsonArray candidats = QJsonDocument::fromJson(donnees).object().value("candidates").toArray();
+        QString texte;
+        if (!candidats.isEmpty()) {
+            const QJsonArray parties = candidats.first().toObject().value("content").toObject()
+                                           .value("parts").toArray();
+            for (const QJsonValue &v : parties)
+                texte += v.toObject().value("text").toString();
+        }
+        if (!texte.trimmed().isEmpty()) {
+            reponse->deleteLater();
+            r.texte = texteIAVersHtml(texte);
+            r.viaIA = true;
+            return r;
+        }
+        erreurIA = QStringLiteral("r\u00e9ponse vide de l'IA (contenu bloqu\u00e9 ?)");
+    } else {
+        // Message d'erreur renvoyé par l'API (clé invalide, quota, modèle...)
+        const QJsonObject err = QJsonDocument::fromJson(donnees).object().value("error").toObject();
+        erreurIA = err.value("message").toString();
+        if (erreurIA.isEmpty()) erreurIA = reponse->errorString();
+    }
+    reponse->deleteLater();
+
+    // Repli : moteur local
+    r.texte = reponseLocale(question, tous);
+    r.avertissement = erreurIA;
+    return r;
 }

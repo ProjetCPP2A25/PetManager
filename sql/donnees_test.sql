@@ -2,17 +2,29 @@
 -- pour que les accents soient corrects quel que soit l'encodage de SQL Developer.
 -- =====================================================================
 --  PET MANAGER - Données de test du MODULE STOCK (Chahed Matoussi)
---  Ne remplit que les tables du module : STOCK et CONSOMMATION.
---  Les autres tables (ANIMAL, EMPLOYE, FOURNISSEUR, COMMANDE, LIGNE_CMD...)
---  sont remplies par leurs responsables respectifs.
---  À exécuter APRÈS base_commune_petmanager.sql. Peut être relancé.
+--  Remplit la table STOCK, plus 3 fournisseurs de test (IDs 801 à 803, un par
+--  catégorie) : le module retrouve le fournisseur d'un produit grâce à
+--  FOURNISSEUR.TYPEPRODUIT = STOCK.CATEGORIE (colonne « Fournisseur » de la
+--  page Alertes et fiche de commande Excel).
+--  Les autres tables (ANIMAL, EMPLOYE, COMMANDE, RENDEZVOUS...) sont remplies par
+--  les scripts de leurs modules. Le responsable du stock (alerte e-mail) est lu
+--  dans EMPLOYE (POSTE contenant « stock ») : voir donnees_employes.sql ou
+--  ajout_responsable_stock.sql.
+--  À exécuter APRÈS base_commune_petmanager.sql et ajouts_modules.sql. Peut être relancé.
 -- =====================================================================
 
 ALTER SESSION SET CURRENT_SCHEMA = PETMANAGER;
 
--- Vider les tables du module (CONSOMMATION d'abord : clé étrangère vers STOCK)
-DELETE FROM CONSOMMATION;
 DELETE FROM STOCK;
+DELETE FROM FOURNISSEUR WHERE IDFOURNISSEUR IN (801, 802, 803);
+
+-- ---------------------------- FOURNISSEUR ----------------------------
+INSERT INTO FOURNISSEUR (IDFOURNISSEUR, NOM, CONTACT, TELEPHONE, EMAIL, ADRESSE, TYPEPRODUIT, STATUT, DATECONTRAT)
+VALUES (801, 'PharmaVet Tunisie', 'Karim Jaziri', '71 234 567', 'contact@pharmavet.tn', 'Zone industrielle, Ben Arous', UNISTR('M\00E9dicament'), 'Actif', ADD_MONTHS(TRUNC(SYSDATE), -24));
+INSERT INTO FOURNISSEUR (IDFOURNISSEUR, NOM, CONTACT, TELEPHONE, EMAIL, ADRESSE, TYPEPRODUIT, STATUT, DATECONTRAT)
+VALUES (802, 'Royal Pet Food', 'Sonia Mansour', '71 456 789', 'ventes@royalpet.tn', 'Rue de Marseille, Tunis', 'Alimentation', 'Actif', ADD_MONTHS(TRUNC(SYSDATE), -18));
+INSERT INTO FOURNISSEUR (IDFOURNISSEUR, NOM, CONTACT, TELEPHONE, EMAIL, ADRESSE, TYPEPRODUIT, STATUT, DATECONTRAT)
+VALUES (803, UNISTR('Animalis \00C9quipement'), 'Walid Gharbi', '73 321 654', 'info@animalis.tn', 'Avenue Habib Bourguiba, Sousse', UNISTR('\00C9quipement'), 'Actif', ADD_MONTHS(TRUNC(SYSDATE), -12));
 
 -- ------------------------------- STOCK -------------------------------
 INSERT INTO STOCK VALUES (1,  'Croquettes premium chien',    'Alimentation', 12, 5,  85,   ADD_MONTHS(TRUNC(SYSDATE), 11), UNISTR('R\00E9serve A - \00C9tag\00E8re 1'), 'Disponible');
@@ -31,19 +43,10 @@ INSERT INTO STOCK VALUES (13, UNISTR('Vermifuge chat (comprim\00E9s)'),  UNISTR(
 INSERT INTO STOCK VALUES (14, 'Pipette antiparasitaire chat',UNISTR('M\00E9dicament'),   10, 4,  22,   ADD_MONTHS(TRUNC(SYSDATE), 14), 'Pharmacie - Tiroir 1',  'Disponible');
 INSERT INTO STOCK VALUES (15, 'Cage de transport',           UNISTR('\00C9quipement'),    6, 2,  120,  ADD_MONTHS(TRUNC(SYSDATE), 36), 'Boutique - Rayon 1',    'Disponible');
 
--- --------------------------- CONSOMMATION ----------------------------
--- 30 derniers jours de sorties de stock (IDCONSO rempli par le trigger)
-INSERT INTO CONSOMMATION (IDPRODUIT, QUANTITE, DATECONSO)
-SELECT p.IDPRODUIT,
-       MOD(p.IDPRODUIT * 7 + j.n * 3, 4) + 1,
-       TRUNC(SYSDATE) - j.n
-FROM STOCK p,
-     (SELECT LEVEL - 1 AS n FROM DUAL CONNECT BY LEVEL <= 30) j
-WHERE p.IDPRODUIT IN (1, 2, 7, 8, 9, 10, 12, 14)
-  AND MOD(p.IDPRODUIT + j.n, 3) <> 0;
-
 COMMIT;
 
 -- ---------------------------- Vérification ---------------------------
-SELECT 'STOCK' AS TABLE_NAME, COUNT(*) AS NB_LIGNES FROM STOCK UNION ALL
-SELECT 'CONSOMMATION',        COUNT(*)              FROM CONSOMMATION;
+SELECT s.IDPRODUIT, s.NOM, s.CATEGORIE, f.NOM AS FOURNISSEUR
+FROM STOCK s
+LEFT JOIN FOURNISSEUR f ON UPPER(f.TYPEPRODUIT) = UPPER(s.CATEGORIE)
+ORDER BY s.IDPRODUIT, f.IDFOURNISSEUR;

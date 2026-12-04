@@ -1,10 +1,15 @@
 #include "rendezvous.h"
 
+#include <QFont>
+#include <QMap>
+#include <QPainter>
+#include <QPaintEvent>
 #include <QRegularExpression>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTime>
 #include <QVariant>
+#include <algorithm>
 
 /* ==================================================================
  *  RendezvousTableModel : mise en forme de l'affichage
@@ -174,6 +179,15 @@ bool Rendezvous::valider(bool creation)
         m_erreur = "Le statut est invalide.";
         return false;
     }
+    // L'employé qui prend le rendez-vous est obligatoire
+    if (idEmploye <= 0) {
+        m_erreur = "Veuillez choisir un employé.";
+        return false;
+    }
+    if (!employeExiste(idEmploye)) {
+        m_erreur = QString("L'employé %1 n'existe pas dans la base.").arg(formaterIdEmploye(idEmploye));
+        return false;
+    }
     if (creneauOccupe()) {
         m_erreur = "Cet animal a déjà un rendez-vous à cette date et à cette heure.";
         return false;
@@ -232,7 +246,7 @@ bool Rendezvous::modifier()
     QString sql = "UPDATE RENDEZVOUS SET DATERDV = :date, HEURE = :heure, STATUT = :statut, "
                   "MOTIF = :motif, IDANIMAL = :animal";
     if (idEmploye > 0)
-        sql += ", IDEMPLOYE = :employe";             // sinon l'employé existant reste inchangé
+        sql += ", IDEMPLOYE = :employe";             // l'employé est obligatoire : il est toujours enregistré
     sql += " WHERE IDRDV = :id";
     q.prepare(sql);
     q.bindValue(":date", date);
@@ -349,8 +363,10 @@ QSqlQueryModel *Rendezvous::rechercher(const QString &recherche, const QString &
 bool Rendezvous::charger(int idRdv)
 {
     QSqlQuery q;
-    q.prepare("SELECT r.IDRDV, r.DATERDV, r.HEURE, r.STATUT, r.MOTIF, r.IDANIMAL, r.IDEMPLOYE, a.NOM, a.ESPECE "
-              "FROM RENDEZVOUS r LEFT JOIN ANIMAL a ON a.IDANIMAL = r.IDANIMAL "
+    q.prepare("SELECT r.IDRDV, r.DATERDV, r.HEURE, r.STATUT, r.MOTIF, r.IDANIMAL, r.IDEMPLOYE, "
+              "a.NOM, a.ESPECE, e.NOM, e.PRENOM "
+              "FROM RENDEZVOUS r LEFT JOIN ANIMAL a   ON a.IDANIMAL  = r.IDANIMAL "
+              "                  LEFT JOIN EMPLOYE e ON e.IDEMPLOYE = r.IDEMPLOYE "
               "WHERE r.IDRDV = :id");
     q.bindValue(":id", idRdv);
     if (!q.exec() || !q.next()) {
@@ -368,5 +384,473 @@ bool Rendezvous::charger(int idRdv)
     const QString espece = q.value(8).toString();
     this->nomAnimal = nom.isEmpty() ? QString("—")
                                     : (espece.isEmpty() ? nom : nom + " (" + espece + ")");
+    // nom complet de l'employé qui a pris le rendez-vous (vide si aucun employé enregistré)
+    this->nomEmploye = QString("%1 %2").arg(q.value(9).toString().trimmed(),
+                                            q.value(10).toString().trimmed()).trimmed();
+    return true;
+}
+/* ------------------------------------------------------------------
+ *  Employé qui a pris le rendez-vous
+ * ------------------------------------------------------------------ */
+QString Rendezvous::formaterIdEmploye(int idEmploye)
+{
+    return idEmploye > 0 ? QString("E%1").arg(idEmploye, 3, 10, QChar('0')) : QString("—");
+}
+
+QList<EmployeChoixRdv> Rendezvous::employesDisponibles()
+{
+    QList<EmployeChoixRdv> liste;
+    QSqlQuery q;
+    if (!q.exec("SELECT IDEMPLOYE, NOM, PRENOM FROM EMPLOYE ORDER BY NOM, PRENOM"))
+        return liste;                                  // table vide ou absente : liste vide
+
+    while (q.next()) {
+        EmployeChoixRdv e;
+        e.id = q.value(0).toInt();
+        const QString nom = q.value(1).toString().trimmed();
+        const QString prenom = q.value(2).toString().trimmed();
+        e.libelle = QString("%1 - %2 %3").arg(formaterIdEmploye(e.id), nom, prenom).trimmed();
+        liste.append(e);
+    }
+    return liste;
+}
+
+bool Rendezvous::employeExiste(int idEmploye)
+{
+    if (idEmploye <= 0)
+        return false;
+    QSqlQuery q;
+    q.prepare("SELECT COUNT(*) FROM EMPLOYE WHERE IDEMPLOYE = :id");
+    q.bindValue(":id", idEmploye);
+    return q.exec() && q.next() && q.value(0).toInt() > 0;
+}
+
+/* ------------------------------------------------------------------
+ *  MÉTIER : statistiques des rendez-vous
+ *  Une seule requête ramène les colonnes utiles ; le classement par jour,
+ *  par tranche horaire et par motif est ensuite calculé en C++ (plus sûr
+ *  que TO_CHAR(..., 'DAY'), qui dépend de la langue de la session Oracle).
+ * ------------------------------------------------------------------ */
+StatistiquesRendezvous Rendezvous::statistiques()
+{
+    StatistiquesRendezvous s;
+
+    QSqlQuery q;
+    if (!q.exec("SELECT DATERDV, HEURE, MOTIF FROM RENDEZVOUS"))
+        return s;
+
+    static const char *JOURS[7] = {"Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"};
+    const QStringList tranches = {"09:00 - 11:00", "11:00 - 13:00", "14:00 - 16:00", "16:00 - 18:00", "Autres"};
+
+    QMap<QString, int> jours, parTranche, motifs;
+    while (q.next()) {
+        const QDate d = q.value(0).toDate();
+        const QString h = q.value(1).toString();
+        const QString m = q.value(2).toString().trimmed();
+        ++s.total;
+
+        if (d.isValid())
+            jours[JOURS[d.dayOfWeek() - 1]] += 1;      // dayOfWeek() : 1 = lundi ... 7 = dimanche
+
+        const int heure = QTime::fromString(h, "HH:mm").isValid()
+                              ? QTime::fromString(h, "HH:mm").hour()
+                              : h.left(2).toInt();
+        if      (heure >= 9  && heure < 11) parTranche[tranches[0]] += 1;
+        else if (heure >= 11 && heure < 13) parTranche[tranches[1]] += 1;
+        else if (heure >= 14 && heure < 16) parTranche[tranches[2]] += 1;
+        else if (heure >= 16 && heure < 18) parTranche[tranches[3]] += 1;
+        else                                parTranche[tranches[4]] += 1;
+
+        if (!m.isEmpty())
+            motifs[m] += 1;
+    }
+    if (s.total == 0)
+        return s;
+
+    auto pourcent = [&s](int n) { return qRound(100.0 * n / s.total); };
+
+    // ---- Jours les plus demandés : du plus demandé au moins demandé ----
+    for (auto it = jours.constBegin(); it != jours.constEnd(); ++it) {
+        LigneStatRdv l;
+        l.libelle = it.key();
+        l.nombre = it.value();
+        l.pourcentage = pourcent(it.value());
+        s.parJour.append(l);
+    }
+    std::sort(s.parJour.begin(), s.parJour.end(),
+              [](const LigneStatRdv &a, const LigneStatRdv &b) { return a.nombre > b.nombre; });
+    if (!s.parJour.isEmpty())
+        s.jourLePlusDemande = s.parJour.first().libelle;
+    if (s.parJour.size() > 5)
+        s.parJour.resize(5);                           // on n'affiche que les 5 premiers
+
+    // ---- Heures les plus demandées : dans l'ordre des tranches ----
+    for (const QString &t : tranches) {
+        LigneStatRdv l;
+        l.libelle = t;
+        l.nombre = parTranche.value(t, 0);
+        l.pourcentage = pourcent(l.nombre);
+        s.parTranche.append(l);
+    }
+    int meilleure = 0;
+    for (const LigneStatRdv &l : s.parTranche)
+        if (l.nombre > meilleure && l.libelle != "Autres") {
+            meilleure = l.nombre;
+            s.trancheLaPlusDemandee = l.libelle;
+        }
+
+    // ---- Répartition par motif : une couleur fixe par motif ----
+    const QMap<QString, QColor> couleurs = {
+        {"Consultation", QColor("#2ECC71")},
+        {"Vaccination",  QColor("#3498DB")},
+        {"Contrôle",     QColor("#F39C12")},
+        {"Urgence",      QColor("#E74C3C")}
+    };
+    int dominant = 0;
+    for (const QString &motif : motifsDisponibles()) {
+        LigneStatRdv l;
+        l.libelle = motif;
+        l.nombre = motifs.value(motif, 0);
+        l.pourcentage = pourcent(l.nombre);
+        l.couleur = couleurs.value(motif, QColor("#95A5A6"));
+        s.parMotif.append(l);
+        if (l.nombre > dominant) {
+            dominant = l.nombre;
+            s.motifDominant = motif;
+        }
+    }
+    return s;
+}
+
+/* ##################################################################
+ *  LES STATISTIQUES DESSINÉES (barres + camembert)
+ *  Tout est dessiné à la main avec QPainter : aucune bibliothèque
+ *  externe n'est nécessaire.
+ * ################################################################## */
+
+/* ==================================================================
+ *  BarresRdv : classement en barres horizontales
+ * ================================================================== */
+BarresRdv::BarresRdv(QWidget *parent) : QWidget(parent)
+{
+    setMinimumHeight(150);
+}
+
+void BarresRdv::definirDonnees(const QVector<LigneStatRdv> &lignes)
+{
+    m_lignes = lignes;
+    update();                       // demande un nouveau dessin
+}
+
+void BarresRdv::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    dessiner(p, rect());
+}
+
+QPixmap BarresRdv::image(const QSize &taille) const
+{
+    QPixmap px(taille);
+    px.fill(Qt::white);
+    QPainter p(&px);
+    dessiner(p, QRect(QPoint(0, 0), taille));
+    return px;
+}
+
+void BarresRdv::dessiner(QPainter &p, const QRect &zone) const
+{
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    if (m_lignes.isEmpty()) {
+        p.setPen(QColor(107, 128, 128));
+        p.drawText(zone, Qt::AlignCenter, "Aucun rendez-vous à représenter");
+        return;
+    }
+
+    QFont f = p.font();
+    f.setPointSize(9);
+    p.setFont(f);
+
+    const int largeurLibelle = 92;      // colonne de gauche (nom du jour / tranche horaire)
+    const int largeurValeur = 42;       // colonne de droite (pourcentage)
+    const int hauteurLigne = qMin(30, qMax(20, zone.height() / qMax(1, m_lignes.size())));
+    const int xBarre = zone.left() + largeurLibelle + 6;
+    const int largeurPiste = zone.width() - largeurLibelle - largeurValeur - 18;
+
+    int maxi = 1;                       // la barre la plus longue correspond au maximum
+    for (const LigneStatRdv &l : m_lignes)
+        maxi = qMax(maxi, l.pourcentage);
+
+    int y = zone.top() + 4;
+    for (const LigneStatRdv &l : m_lignes) {
+        const QRect ligne(zone.left(), y, zone.width(), hauteurLigne);
+
+        p.setPen(QColor(68, 88, 92));
+        p.drawText(QRect(zone.left(), y, largeurLibelle, hauteurLigne),
+                   Qt::AlignLeft | Qt::AlignVCenter, l.libelle);
+
+        const int hauteurBarre = 9;
+        const int yBarre = y + (hauteurLigne - hauteurBarre) / 2;
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(232, 238, 238));                          // piste grise
+        p.drawRoundedRect(QRect(xBarre, yBarre, largeurPiste, hauteurBarre), 4, 4);
+
+        const int largeurRemplie = qRound(double(largeurPiste) * l.pourcentage / maxi);
+        p.setBrush(QColor(42, 140, 134));                           // barre verte
+        p.drawRoundedRect(QRect(xBarre, yBarre, qMax(4, largeurRemplie), hauteurBarre), 4, 4);
+
+        p.setPen(QColor(23, 54, 58));
+        f.setBold(true);
+        p.setFont(f);
+        p.drawText(QRect(ligne.right() - largeurValeur, y, largeurValeur, hauteurLigne),
+                   Qt::AlignRight | Qt::AlignVCenter, QString::number(l.pourcentage) + " %");
+        f.setBold(false);
+        p.setFont(f);
+
+        y += hauteurLigne;
+    }
+}
+
+/* ==================================================================
+ *  CamembertRdv : répartition des rendez-vous par motif
+ * ================================================================== */
+CamembertRdv::CamembertRdv(QWidget *parent) : QWidget(parent)
+{
+    setMinimumHeight(180);
+}
+
+void CamembertRdv::definirDonnees(const QVector<LigneStatRdv> &parts)
+{
+    m_parts = parts;
+    update();
+}
+
+int CamembertRdv::total() const
+{
+    int t = 0;
+    for (const LigneStatRdv &l : m_parts)
+        t += l.nombre;
+    return t;
+}
+
+void CamembertRdv::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    dessiner(p, rect());
+}
+
+QPixmap CamembertRdv::image(const QSize &taille) const
+{
+    QPixmap px(taille);
+    px.fill(Qt::white);
+    QPainter p(&px);
+    dessiner(p, QRect(QPoint(0, 0), taille));
+    return px;
+}
+
+void CamembertRdv::dessiner(QPainter &p, const QRect &zone) const
+{
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const int somme = total();
+
+    if (somme == 0) {
+        p.setPen(QColor(107, 128, 128));
+        p.drawText(zone, Qt::AlignCenter, "Aucun rendez-vous à représenter");
+        return;
+    }
+
+    // Légende à droite de l'anneau si la place le permet, sinon dessous
+    const bool legendeACote = zone.width() >= 420;
+    const int diametre = legendeACote
+                             ? qMin(zone.height() - 10, zone.width() / 2)
+                             : qMin(zone.width() - 20, zone.height() - 20 - 24 * m_parts.size());
+    const QRect disque = legendeACote
+                             ? QRect(zone.left() + 8, zone.top() + (zone.height() - diametre) / 2, diametre, diametre)
+                             : QRect(zone.left() + (zone.width() - diametre) / 2, zone.top() + 6, diametre, diametre);
+
+    int angleDepart = 90 * 16;                        // on commence en haut (Qt compte en 1/16 de degré)
+    for (const LigneStatRdv &part : m_parts) {
+        if (part.nombre <= 0)
+            continue;
+        const int etendue = qRound(360.0 * 16.0 * part.nombre / somme);
+        p.setBrush(part.couleur);
+        p.setPen(Qt::NoPen);
+        p.drawPie(disque, angleDepart, -etendue);     // sens horaire
+        angleDepart -= etendue;
+    }
+
+    // Trou central : c'est ce qui transforme le camembert en anneau
+    const int trou = diametre / 2;
+    const QRect centre(disque.center().x() - trou / 2 + 1, disque.center().y() - trou / 2 + 1, trou, trou);
+    p.setBrush(Qt::white);
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(centre);
+
+    QFont f = p.font();
+    f.setPointSize(9);
+    f.setBold(true);
+    p.setFont(f);
+    p.setPen(QColor(23, 54, 58));
+    p.drawText(centre, Qt::AlignCenter, QString("Total\n%1").arg(somme));
+
+    // --- Légende : pastille de couleur, motif, pourcentage ---
+    f.setPointSize(9);
+    f.setBold(false);
+    p.setFont(f);
+    int y = legendeACote ? zone.top() + 20 : disque.bottom() + 18;
+    const int xLegende = legendeACote ? disque.right() + 18 : zone.left() + 10;
+    for (const LigneStatRdv &part : m_parts) {
+        p.setBrush(part.couleur);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QRect(xLegende, y - 9, 11, 11));
+
+        p.setPen(QColor(45, 62, 62));
+        p.drawText(xLegende + 18, y, part.libelle);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(QColor(23, 54, 58));
+        p.drawText(QRect(xLegende + 18, y - 12, zone.right() - xLegende - 24, 16),
+                   Qt::AlignRight | Qt::AlignVCenter, QString::number(part.pourcentage) + " %");
+        f.setBold(false);
+        p.setFont(f);
+        y += 24;
+    }
+}
+
+/* ##################################################################
+ *  MÉTIER AVANCÉ : CALENDRIER DYNAMIQUE
+ *
+ *  Déplacer un rendez-vous, c'est le replanifier. Le glisser-déposer
+ *  n'est que le geste ; le métier, ce sont les contrôles qui décident
+ *  si le déplacement est accepté :
+ *
+ *      - on ne replanifie pas vers une date passée ;
+ *      - on ne replanifie pas un rendez-vous annulé ou terminé ;
+ *      - le nouveau créneau doit être libre, pour l'animal comme pour
+ *        l'employé (c'est creneauOccupe() qui le dit déjà).
+ *
+ *  Refusé, le rendez-vous reste où il était et l'application explique
+ *  pourquoi. Aucune nouvelle classe n'est créée : tout est ici.
+ * ################################################################## */
+
+QStringList Rendezvous::joursSemaine()
+{
+    // Semaine commençant le lundi, comme QDate::dayOfWeek() (1 = lundi)
+    return {"Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"};
+}
+
+QString Rendezvous::libelleMois(int annee, int mois)
+{
+    /* Écrit en C++ plutôt que par TO_CHAR(date, 'MONTH') : le résultat
+     * d'Oracle dépend de la langue de la session, celui-ci jamais. */
+    static const char *MOIS[12] = {"Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+                                   "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"};
+    if (mois < 1 || mois > 12)
+        return QString::number(annee);
+    return QString("%1 %2").arg(QString::fromUtf8(MOIS[mois - 1])).arg(annee);
+}
+
+bool Rendezvous::deplacable(const QString &statut)
+{
+    // Un rendez-vous annulé ou terminé appartient au passé : on n'y touche plus
+    return statut != QString::fromUtf8("Annulé") && statut != QString::fromUtf8("Terminé");
+}
+
+QVector<QVariantMap> Rendezvous::calendrierDuMois(int annee, int mois)
+{
+    QVector<QVariantMap> lignes;
+
+    const QDate premier(annee, mois, 1);
+    if (!premier.isValid())
+        return lignes;
+    const QDate dernier(annee, mois, premier.daysInMonth());
+
+    QSqlQuery q;
+    q.prepare("SELECT r.IDRDV, r.DATERDV, r.HEURE, r.STATUT, r.MOTIF, a.NOM "
+              "FROM RENDEZVOUS r LEFT JOIN ANIMAL a ON a.IDANIMAL = r.IDANIMAL "
+              "WHERE r.DATERDV >= :debut AND r.DATERDV <= :fin "
+              "ORDER BY r.DATERDV, r.HEURE, r.IDRDV");
+    q.bindValue(":debut", premier);
+    q.bindValue(":fin", dernier);
+    if (!q.exec())
+        return lignes;
+
+    while (q.next()) {
+        QVariantMap l;
+        l["id"] = q.value(0).toInt();
+        l["date"] = q.value(1).toDate();
+        l["heure"] = q.value(2).toString();
+        l["statut"] = q.value(3).toString();
+        l["motif"] = q.value(4).toString().trimmed();
+        const QString animal = q.value(5).toString().trimmed();
+        l["animal"] = animal;
+
+        // Ce qui tient dans une case : l'heure, puis l'animal (ou le motif)
+        const QString quoi = animal.isEmpty() ? l["motif"].toString() : animal;
+        l["libelle"] = quoi.isEmpty() ? l["heure"].toString()
+                                      : QString("%1  %2").arg(l["heure"].toString(), quoi);
+        lignes.append(l);
+    }
+    return lignes;
+}
+
+bool Rendezvous::replanifier(int idRdv, const QDate &nouvelleDate)
+{
+    m_erreur.clear();
+
+    if (!nouvelleDate.isValid()) {
+        m_erreur = "La date d'arrivée est invalide.";
+        return false;
+    }
+
+    // On relit le rendez-vous : on ne fait jamais confiance à ce que la fenêtre croit savoir
+    if (!charger(idRdv)) {
+        m_erreur = "Rendez-vous introuvable (il a peut-être été supprimé).";
+        return false;
+    }
+
+    if (date == nouvelleDate) {
+        m_erreur = "Le rendez-vous est déjà à cette date.";
+        return false;
+    }
+    if (!deplacable(statut)) {
+        m_erreur = QString("Ce rendez-vous est « %1 » : il ne peut plus être déplacé.").arg(statut);
+        return false;
+    }
+    if (nouvelleDate < QDate::currentDate()) {
+        m_erreur = "On ne peut pas déplacer un rendez-vous vers une date passée.";
+        return false;
+    }
+    if (nouvelleDate == QDate::currentDate()
+        && QTime::fromString(heure, "HH:mm") < QTime::currentTime()) {
+        m_erreur = QString("L'heure %1 est déjà passée aujourd'hui.").arg(heure);
+        return false;
+    }
+
+    /* Contrôle du conflit : on place l'objet à la date d'arrivée et on
+     * interroge creneauOccupe(), qui vérifie l'animal et l'employé. */
+    const QDate ancienne = date;
+    date = nouvelleDate;
+    if (creneauOccupe()) {
+        date = ancienne;                       // on remet l'objet dans son état d'origine
+        m_erreur = QString("Le créneau du %1 à %2 est déjà pris pour cet animal ou cet employé.")
+                       .arg(formaterDate(nouvelleDate), heure);
+        return false;
+    }
+
+    QSqlQuery q;
+    q.prepare("UPDATE RENDEZVOUS SET DATERDV = :date WHERE IDRDV = :id");
+    q.bindValue(":date", nouvelleDate);
+    q.bindValue(":id", idRdv);
+    if (!q.exec()) {
+        date = ancienne;
+        m_erreur = messageSql(q.lastError().text());
+        return false;
+    }
+    if (q.numRowsAffected() == 0) {
+        date = ancienne;
+        m_erreur = "Rendez-vous introuvable (il a peut-être été supprimé).";
+        return false;
+    }
     return true;
 }

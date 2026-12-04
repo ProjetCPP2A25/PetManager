@@ -22,7 +22,7 @@ struct ConfigEmail {
     int port = 465;                    // 465 = SSL direct, 587 = STARTTLS
     QString utilisateur;               // adresse de l'expéditeur
     QString motDePasse;                // mot de passe d'application
-    QString destinataire;              // responsable du stock (plusieurs : séparés par ;)
+    QString destinataire;              // EMAIL du responsable du stock, lu dans la table EMPLOYE (plusieurs : séparés par ;)
 };
 
 // Une ligne de l'historique des alertes envoyées
@@ -104,7 +104,7 @@ public:
     bool existe(int id);
     bool nomExiste(const QString &nomProduit, int idExclu);
     int prochainId();
-    bool retirerQuantite(int id, int quantiteRetiree);   // sortie de stock + consommation
+    bool retirerQuantite(int id, int quantiteRetiree);   // sortie de stock (UPDATE de STOCK)
     bool actualiserStatuts();                             // recalcule STATUT (dates)
     QStringList controleSaisie(bool nouveau) const;       // contrôle de saisie
     QString derniereErreur() const { return erreur; }
@@ -119,19 +119,25 @@ public:
     double valeurStock();
     int nombreSousSeuil();
     QMap<QString, int> repartitionParCategorie();
+    QMap<int, QString> fournisseurParProduit();  // IDPRODUIT -> fournisseur (par catégorie)
     QList<Produit> listeTous();
-    QMap<QDate, int> consommationParJour(int id, const QDate &debut);
-    QList<QPair<int, QString>> produitsLesPlusConsommes(const QDate &debut, int nombre);
 
     // ---------------- Métier basique : fiche de commande (Excel .xlsx) ----------------
     static QString numeroCommande();
     static bool genererFicheCommande(const QString &chemin, const QList<Produit> &produits,
-                                     int facteur, const QString &numero, QString &erreurFiche);
+                                     const QMap<int, QString> &fournisseurs, int facteur,
+                                     const QString &numero, QString &erreurFiche);
 
     // ---------------- Métier 1 : alerte de réapprovisionnement par e-mail ----------------
     QList<Produit> listeSousSeuil();
 
-    // Paramètres (fichier petmanager.ini à côté de l'exécutable)
+    // Destinataire de l'alerte : EMAIL de l'employé responsable du stock (table EMPLOYE)
+    static QString emailResponsableStock();
+    // Enregistre dans la base (UPDATE EMPLOYE.EMAIL) l'e-mail saisi dans l'application
+    static bool enregistrerEmailResponsable(const QString &email, QString &erreur);
+
+    // Paramètres SMTP (fichier petmanager.ini à côté de l'exécutable) ;
+    // le destinataire, lui, vient de la base de données
     static ConfigEmail configurationEmail();
     static bool configurationComplete(const ConfigEmail &config);
     static bool envoiAutomatique();
@@ -149,7 +155,8 @@ public:
     static QDateTime derniereAlerte(int idProduit);
 
     // Envoi + historique
-    static bool envoyerAlerte(const QList<Produit> &produits, bool automatique, QString &erreurEnvoi);
+    static bool envoyerAlerte(const QList<Produit> &produits, const QMap<int, QString> &fournisseurs,
+                              bool automatique, QString &erreurEnvoi);
     static bool envoyerTest(const ConfigEmail &config, QString &erreurEnvoi);
     static QList<EntreeHistorique> historiqueAlertes();
     static void viderHistoriqueAlertes();
@@ -173,7 +180,8 @@ private:
     static QString fichierParametres();
     static bool envoyerEmail(const ConfigEmail &config, const QString &sujet,
                              const QString &html, QString &erreurEnvoi);
-    static QString construireHtmlAlerte(const QList<Produit> &produits);
+    static QString construireHtmlAlerte(const QList<Produit> &produits,
+                                        const QMap<int, QString> &fournisseurs);
     static void ajouterHistorique(const EntreeHistorique &entree);
     static QString construirePromptIA(const QString &besoin, const QString &categorieBesoin,
                                       int idExclu, const QList<Produit> &catalogue);
