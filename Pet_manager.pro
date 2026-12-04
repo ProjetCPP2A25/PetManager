@@ -1,5 +1,5 @@
 # Projet Pet Manager - modules Stock + Animaux + Commandes + Rendez-vous (qmake)
-QT += core gui sql network
+QT += core gui sql network serialport
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
 CONFIG += c++17
@@ -8,6 +8,7 @@ CONFIG += c++17
 msvc: QMAKE_CXXFLAGS += /utf-8
 
 SOURCES += \
+    arduino.cpp \
     rendezvous.cpp \
     commande.cpp \
     connexion.cpp \
@@ -17,6 +18,7 @@ SOURCES += \
     animal.cpp
 
 HEADERS += \
+    arduino.h \
     rendezvous.h \
     commande.h \
     connexion.h \
