@@ -18,6 +18,7 @@
 #include "commande.h"
 #include "rendezvous.h"
 #include "animal.h"              // module Animaux : classe Animal + widgets (ClickableFrame, DonutChart, LineChart, GaugeWidget, température, carnet de santé)
+#include "arduino.h"             // Arduino (atelier 4) : classe commune à tous les modules
 
 class QLabel;
 class QPushButton;
@@ -91,6 +92,9 @@ private slots:
     void rafraichir();
     void afficherTableau();                     // Read
     void afficherNotifications();
+
+    // ---- Arduino (commun) : réception des données de la carte ----
+    void lireArduino();
 
     // =====================================================================
     // === MODULE ANIMAUX ==================================================
@@ -207,6 +211,12 @@ private:
     // Graphique dessiné (QPainter) dans un QLabel
     QLabel *graphCategories = nullptr;
     QList<double> categoriesNombres;
+
+    // ---- Arduino (atelier 4) : un seul objet partagé par tous les modules ----
+    Arduino A;
+    QByteArray bufferArduino;
+    void envoyerArduino(const QString &message);       // OUTPUT : Qt -> Arduino
+    void traiterArduinoStock(const QString &trame);    // demi-scénario Stock (clavier)
 
     // Configuration
     void configurerNavigation();
