@@ -1,0 +1,264 @@
+--------------------------------------------------------
+--  Fichier créé - lundi-novembre-30-2026   
+--------------------------------------------------------
+--------------------------------------------------------
+--  DDL for Table ANIMAL
+--------------------------------------------------------
+
+  CREATE TABLE "PETMANAGER"."ANIMAL" 
+   (	"IDANIMAL" NUMBER(8,0), 
+	"PHOTO" VARCHAR2(255 BYTE), 
+	"NOM" VARCHAR2(50 BYTE), 
+	"ESPECE" VARCHAR2(30 BYTE), 
+	"RACE" VARCHAR2(50 BYTE), 
+	"SEXE" VARCHAR2(10 BYTE), 
+	"DATENAISSANCE" DATE, 
+	"POIDS" NUMBER(6,2), 
+	"DESCRIPTION" VARCHAR2(500 BYTE)
+   ) ;
+--------------------------------------------------------
+--  DDL for Table COMMANDE
+--------------------------------------------------------
+
+  CREATE TABLE "PETMANAGER"."COMMANDE" 
+   (	"IDCOMMANDE" NUMBER(8,0), 
+	"DATECOMMANDE" DATE DEFAULT SYSDATE, 
+	"DATELIVRAISON" DATE, 
+	"STATUT" VARCHAR2(20 BYTE), 
+	"MONTANTTOTAL" NUMBER(12,3) DEFAULT 0, 
+	"IDFOURNISSEUR" NUMBER(8,0), 
+	"IDEMPLOYE" NUMBER(8,0)
+   ) ;
+--------------------------------------------------------
+--  DDL for Table EMPLOYE
+--------------------------------------------------------
+
+  CREATE TABLE "PETMANAGER"."EMPLOYE" 
+   (	"IDEMPLOYE" NUMBER(8,0), 
+	"NOM" VARCHAR2(50 BYTE), 
+	"PRENOM" VARCHAR2(50 BYTE), 
+	"EMAIL" VARCHAR2(100 BYTE), 
+	"TELEPHONE" VARCHAR2(20 BYTE), 
+	"POSTE" VARCHAR2(50 BYTE), 
+	"SALAIRE" NUMBER(10,3), 
+	"DATEEMBAUCHE" DATE, 
+	"STATUT" VARCHAR2(20 BYTE)
+   ) ;
+--------------------------------------------------------
+--  DDL for Table FOURNISSEUR
+--------------------------------------------------------
+
+  CREATE TABLE "PETMANAGER"."FOURNISSEUR" 
+   (	"IDFOURNISSEUR" NUMBER(8,0), 
+	"NOM" VARCHAR2(50 BYTE), 
+	"CONTACT" VARCHAR2(50 BYTE), 
+	"TELEPHONE" VARCHAR2(20 BYTE), 
+	"EMAIL" VARCHAR2(100 BYTE), 
+	"ADRESSE" VARCHAR2(150 BYTE), 
+	"TYPEPRODUIT" VARCHAR2(30 BYTE), 
+	"STATUT" VARCHAR2(20 BYTE), 
+	"DATECONTRAT" DATE
+   ) ;
+--------------------------------------------------------
+--  DDL for Table RENDEZVOUS
+--------------------------------------------------------
+
+  CREATE TABLE "PETMANAGER"."RENDEZVOUS" 
+   (	"IDRDV" NUMBER(8,0), 
+	"DATERDV" DATE, 
+	"HEURE" VARCHAR2(5 BYTE), 
+	"STATUT" VARCHAR2(20 BYTE), 
+	"MOTIF" VARCHAR2(200 BYTE), 
+	"IDANIMAL" NUMBER(8,0), 
+	"IDEMPLOYE" NUMBER(8,0)
+   ) ;
+--------------------------------------------------------
+--  DDL for Table STOCK
+--------------------------------------------------------
+
+  CREATE TABLE "PETMANAGER"."STOCK" 
+   (	"IDPRODUIT" NUMBER(8,0), 
+	"NOM" VARCHAR2(50 BYTE), 
+	"CATEGORIE" VARCHAR2(30 BYTE), 
+	"QUANTITE" NUMBER(8,0) DEFAULT 0, 
+	"SEUILMINIMAL" NUMBER(8,0) DEFAULT 0, 
+	"PRIXUNITAIRE" NUMBER(10,3), 
+	"DATEEXPIRATION" DATE, 
+	"EMPLACEMENT" VARCHAR2(30 BYTE), 
+	"STATUT" VARCHAR2(20 BYTE) DEFAULT 'Disponible'
+   ) ;
+REM INSERTING into PETMANAGER.ANIMAL
+SET DEFINE OFF;
+Insert into PETMANAGER.ANIMAL (IDANIMAL,PHOTO,NOM,ESPECE,RACE,SEXE,DATENAISSANCE,POIDS,DESCRIPTION) values ('1',null,'Rex','Chien','Berger allemand','Mâle',to_date('19/10/22','DD/MM/RR'),'32,5','Vaccins à jour');
+Insert into PETMANAGER.ANIMAL (IDANIMAL,PHOTO,NOM,ESPECE,RACE,SEXE,DATENAISSANCE,POIDS,DESCRIPTION) values ('2',null,'Mimi','Chat','Persan','Femelle',to_date('19/04/24','DD/MM/RR'),'4,2','Allergie alimentaire');
+Insert into PETMANAGER.ANIMAL (IDANIMAL,PHOTO,NOM,ESPECE,RACE,SEXE,DATENAISSANCE,POIDS,DESCRIPTION) values ('3',null,'Max','Chien','Labrador','Mâle',to_date('19/08/25','DD/MM/RR'),'24','Suivi de croissance');
+commit;
+REM INSERTING into PETMANAGER.COMMANDE
+SET DEFINE OFF;
+Insert into PETMANAGER.COMMANDE (IDCOMMANDE,DATECOMMANDE,DATELIVRAISON,STATUT,MONTANTTOTAL,IDFOURNISSEUR,IDEMPLOYE) values ('1',to_date('09/09/26','DD/MM/RR'),to_date('12/09/26','DD/MM/RR'),'Livrée','650','1','2');
+Insert into PETMANAGER.COMMANDE (IDCOMMANDE,DATECOMMANDE,DATELIVRAISON,STATUT,MONTANTTOTAL,IDFOURNISSEUR,IDEMPLOYE) values ('2',to_date('14/09/26','DD/MM/RR'),to_date('16/09/26','DD/MM/RR'),'Livrée','3010','2','2');
+Insert into PETMANAGER.COMMANDE (IDCOMMANDE,DATECOMMANDE,DATELIVRAISON,STATUT,MONTANTTOTAL,IDFOURNISSEUR,IDEMPLOYE) values ('3',to_date('19/09/26','DD/MM/RR'),to_date('23/09/26','DD/MM/RR'),'Livrée','3480','3','2');
+Insert into PETMANAGER.COMMANDE (IDCOMMANDE,DATECOMMANDE,DATELIVRAISON,STATUT,MONTANTTOTAL,IDFOURNISSEUR,IDEMPLOYE) values ('4',to_date('24/09/26','DD/MM/RR'),to_date('27/09/26','DD/MM/RR'),'Livrée','256','4','2');
+Insert into PETMANAGER.COMMANDE (IDCOMMANDE,DATECOMMANDE,DATELIVRAISON,STATUT,MONTANTTOTAL,IDFOURNISSEUR,IDEMPLOYE) values ('5',to_date('29/09/26','DD/MM/RR'),to_date('02/10/26','DD/MM/RR'),'Livrée','1064','1','2');
+commit;
+REM INSERTING into PETMANAGER.EMPLOYE
+SET DEFINE OFF;
+Insert into PETMANAGER.EMPLOYE (IDEMPLOYE,NOM,PRENOM,EMAIL,TELEPHONE,POSTE,SALAIRE,DATEEMBAUCHE,STATUT) values ('1','Ben Ali','Sami','sami.benali@petmanager.tn','98 111 222','Vétérinaire','2800',to_date('19/10/23','DD/MM/RR'),'Actif');
+Insert into PETMANAGER.EMPLOYE (IDEMPLOYE,NOM,PRENOM,EMAIL,TELEPHONE,POSTE,SALAIRE,DATEEMBAUCHE,STATUT) values ('2','Matoussi','Chahed','chahedmatoussi0@gmail.com','98 333 444','Responsable du stock','1600',to_date('19/10/25','DD/MM/RR'),'Actif');
+Insert into PETMANAGER.EMPLOYE (IDEMPLOYE,NOM,PRENOM,EMAIL,TELEPHONE,POSTE,SALAIRE,DATEEMBAUCHE,STATUT) values ('3','Trabelsi','Ines','ines.trabelsi@petmanager.tn','98 555 666','Assistante','1200',to_date('19/02/26','DD/MM/RR'),'Actif');
+commit;
+REM INSERTING into PETMANAGER.FOURNISSEUR
+SET DEFINE OFF;
+Insert into PETMANAGER.FOURNISSEUR (IDFOURNISSEUR,NOM,CONTACT,TELEPHONE,EMAIL,ADRESSE,TYPEPRODUIT,STATUT,DATECONTRAT) values ('1','PharmaVet Tunisie','Karim Jaziri','71 234 567','contact@pharmavet.tn','Zone industrielle, Ben Arous','Médicament','Actif',to_date('19/10/24','DD/MM/RR'));
+Insert into PETMANAGER.FOURNISSEUR (IDFOURNISSEUR,NOM,CONTACT,TELEPHONE,EMAIL,ADRESSE,TYPEPRODUIT,STATUT,DATECONTRAT) values ('2','Royal Pet Food','Sonia Mansour','71 456 789','ventes@royalpet.tn','Rue de Marseille, Tunis','Alimentation','Actif',to_date('19/04/25','DD/MM/RR'));
+Insert into PETMANAGER.FOURNISSEUR (IDFOURNISSEUR,NOM,CONTACT,TELEPHONE,EMAIL,ADRESSE,TYPEPRODUIT,STATUT,DATECONTRAT) values ('3','Animalis Équipement','Walid Gharbi','73 321 654','info@animalis.tn','Avenue Habib Bourguiba, Sousse','Équipement','Actif',to_date('19/10/25','DD/MM/RR'));
+Insert into PETMANAGER.FOURNISSEUR (IDFOURNISSEUR,NOM,CONTACT,TELEPHONE,EMAIL,ADRESSE,TYPEPRODUIT,STATUT,DATECONTRAT) values ('4','MedEquip Vet','Nadia Ferchichi','74 987 321','commandes@medequip.tn','Route de Tunis, Sfax','Équipement','Actif',to_date('19/04/26','DD/MM/RR'));
+commit;
+REM INSERTING into PETMANAGER.RENDEZVOUS
+SET DEFINE OFF;
+Insert into PETMANAGER.RENDEZVOUS (IDRDV,DATERDV,HEURE,STATUT,MOTIF,IDANIMAL,IDEMPLOYE) values ('1',to_date('21/10/26','DD/MM/RR'),'09:30','Confirmé','Vaccination annuelle','1','1');
+Insert into PETMANAGER.RENDEZVOUS (IDRDV,DATERDV,HEURE,STATUT,MOTIF,IDANIMAL,IDEMPLOYE) values ('2',to_date('24/10/26','DD/MM/RR'),'14:00','En attente','Contrôle dermatologique','2','1');
+commit;
+REM INSERTING into PETMANAGER.STOCK
+SET DEFINE OFF;
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('16','salami','Alimentation','15','5','20',to_date('07/05/27','DD/MM/RR'),'armoire 15','Disponible');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('17','kanicha','Alimentation','16','8','20',to_date('28/05/27','DD/MM/RR'),'armoire B','Disponible');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('3','Vaccin CHPP','Médicament','1','2','45',to_date('07/03/27','DD/MM/RR'),'Réfrigérateur 1','Stock bas');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('4','Laisse réglable','Équipement','18','10','18',to_date('07/11/28','DD/MM/RR'),'Boutique - Rayon 3','Disponible');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('5','Thermomètre vétérinaireeeeee','Équipement','4','5','32',to_date('07/11/28','DD/MM/RR'),'Salle de soins','Stock bas');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('6','Désinfectant 500ml','Médicament','6','3','15',to_date('20/10/26','DD/MM/RR'),'Pharmacie - Tiroir 4','Expire');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('7','Désinfectant 250ml','Médicament','13','4','9',to_date('07/07/27','DD/MM/RR'),'Pharmacie - Tiroir 4','Disponible');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('8','Aliment humide chat','Alimentation','20','8','6,5',to_date('27/11/26','DD/MM/RR'),'Réserve A - Étagère 2','Expire');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('9','Aliment sec chat','Alimentation','4','5','42',to_date('07/08/27','DD/MM/RR'),'Réserve A - Étagère 2','Stock bas');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('10','Antibiotique (Doxycycline)','Médicament','8','3','28',to_date('07/09/27','DD/MM/RR'),'Pharmacie - Tiroir 2','Disponible');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('11','Vaccin CHPPi-L','Médicament','5','2','52',to_date('07/05/27','DD/MM/RR'),'Réfrigérateur 1','Disponible');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('12','Croquettes standard chien','Alimentation','25','8','60',to_date('07/11/27','DD/MM/RR'),'Réserve A - Étagère 1','Disponible');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('13','Vermifuge chat (comprimés)','Médicament','0','4','19',to_date('07/01/28','DD/MM/RR'),'Pharmacie - Tiroir 1','Rupture');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('14','Pipette antiparasitaire chat','Médicament','10','4','22',to_date('07/01/28','DD/MM/RR'),'Pharmacie - Tiroir 1','Disponible');
+Insert into PETMANAGER.STOCK (IDPRODUIT,NOM,CATEGORIE,QUANTITE,SEUILMINIMAL,PRIXUNITAIRE,DATEEXPIRATION,EMPLACEMENT,STATUT) values ('15','Cage de transport','Équipement','6','2','120',to_date('07/11/29','DD/MM/RR'),'Boutique - Rayon 1','Disponible');
+commit;
+--------------------------------------------------------
+--  DDL for Index PK_ANIMAL
+--------------------------------------------------------
+
+  CREATE UNIQUE INDEX "PETMANAGER"."PK_ANIMAL" ON "PETMANAGER"."ANIMAL" ("IDANIMAL") 
+  ;
+--------------------------------------------------------
+--  DDL for Index PK_COMMANDE
+--------------------------------------------------------
+
+  CREATE UNIQUE INDEX "PETMANAGER"."PK_COMMANDE" ON "PETMANAGER"."COMMANDE" ("IDCOMMANDE") 
+  ;
+--------------------------------------------------------
+--  DDL for Index PK_EMPLOYE
+--------------------------------------------------------
+
+  CREATE UNIQUE INDEX "PETMANAGER"."PK_EMPLOYE" ON "PETMANAGER"."EMPLOYE" ("IDEMPLOYE") 
+  ;
+--------------------------------------------------------
+--  DDL for Index PK_FOURNISSEUR
+--------------------------------------------------------
+
+  CREATE UNIQUE INDEX "PETMANAGER"."PK_FOURNISSEUR" ON "PETMANAGER"."FOURNISSEUR" ("IDFOURNISSEUR") 
+  ;
+--------------------------------------------------------
+--  DDL for Index PK_RENDEZVOUS
+--------------------------------------------------------
+
+  CREATE UNIQUE INDEX "PETMANAGER"."PK_RENDEZVOUS" ON "PETMANAGER"."RENDEZVOUS" ("IDRDV") 
+  ;
+--------------------------------------------------------
+--  DDL for Index PK_STOCK
+--------------------------------------------------------
+
+  CREATE UNIQUE INDEX "PETMANAGER"."PK_STOCK" ON "PETMANAGER"."STOCK" ("IDPRODUIT") 
+  ;
+--------------------------------------------------------
+--  DDL for Index UQ_EMPLOYE_EMAIL
+--------------------------------------------------------
+
+  CREATE UNIQUE INDEX "PETMANAGER"."UQ_EMPLOYE_EMAIL" ON "PETMANAGER"."EMPLOYE" ("EMAIL") 
+  ;
+--------------------------------------------------------
+--  DDL for Index UQ_STOCK_NOM
+--------------------------------------------------------
+
+  CREATE UNIQUE INDEX "PETMANAGER"."UQ_STOCK_NOM" ON "PETMANAGER"."STOCK" ("NOM") 
+  ;
+--------------------------------------------------------
+--  Constraints for Table ANIMAL
+--------------------------------------------------------
+
+  ALTER TABLE "PETMANAGER"."ANIMAL" ADD CONSTRAINT "PK_ANIMAL" PRIMARY KEY ("IDANIMAL") ENABLE;
+  ALTER TABLE "PETMANAGER"."ANIMAL" ADD CONSTRAINT "CK_ANIMAL_POIDS" CHECK (POIDS > 0) ENABLE;
+  ALTER TABLE "PETMANAGER"."ANIMAL" ADD CONSTRAINT "CK_ANIMAL_SEXE" CHECK (SEXE IN (UNISTR('M\00E2le'), 'Femelle')) ENABLE;
+  ALTER TABLE "PETMANAGER"."ANIMAL" MODIFY ("ESPECE" CONSTRAINT "NN_ANIMAL_ESPECE" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."ANIMAL" MODIFY ("NOM" CONSTRAINT "NN_ANIMAL_NOM" NOT NULL ENABLE);
+--------------------------------------------------------
+--  Constraints for Table COMMANDE
+--------------------------------------------------------
+
+  ALTER TABLE "PETMANAGER"."COMMANDE" ADD CONSTRAINT "PK_COMMANDE" PRIMARY KEY ("IDCOMMANDE") ENABLE;
+  ALTER TABLE "PETMANAGER"."COMMANDE" ADD CONSTRAINT "CK_CMD_LIVRAISON" CHECK (DATELIVRAISON IS NULL OR DATELIVRAISON >= DATECOMMANDE) ENABLE;
+  ALTER TABLE "PETMANAGER"."COMMANDE" ADD CONSTRAINT "CK_CMD_MONTANT" CHECK (MONTANTTOTAL >= 0) ENABLE;
+  ALTER TABLE "PETMANAGER"."COMMANDE" MODIFY ("IDEMPLOYE" CONSTRAINT "NN_CMD_EMPLOYE" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."COMMANDE" MODIFY ("IDFOURNISSEUR" CONSTRAINT "NN_CMD_FOURNISSEUR" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."COMMANDE" MODIFY ("DATECOMMANDE" CONSTRAINT "NN_CMD_DATE" NOT NULL ENABLE);
+--------------------------------------------------------
+--  Constraints for Table EMPLOYE
+--------------------------------------------------------
+
+  ALTER TABLE "PETMANAGER"."EMPLOYE" ADD CONSTRAINT "UQ_EMPLOYE_EMAIL" UNIQUE ("EMAIL") ENABLE;
+  ALTER TABLE "PETMANAGER"."EMPLOYE" ADD CONSTRAINT "PK_EMPLOYE" PRIMARY KEY ("IDEMPLOYE") ENABLE;
+  ALTER TABLE "PETMANAGER"."EMPLOYE" ADD CONSTRAINT "CK_EMPLOYE_SALAIRE" CHECK (SALAIRE > 0) ENABLE;
+  ALTER TABLE "PETMANAGER"."EMPLOYE" MODIFY ("PRENOM" CONSTRAINT "NN_EMPLOYE_PRENOM" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."EMPLOYE" MODIFY ("NOM" CONSTRAINT "NN_EMPLOYE_NOM" NOT NULL ENABLE);
+--------------------------------------------------------
+--  Constraints for Table FOURNISSEUR
+--------------------------------------------------------
+
+  ALTER TABLE "PETMANAGER"."FOURNISSEUR" ADD CONSTRAINT "PK_FOURNISSEUR" PRIMARY KEY ("IDFOURNISSEUR") ENABLE;
+  ALTER TABLE "PETMANAGER"."FOURNISSEUR" MODIFY ("NOM" CONSTRAINT "NN_FOURNISSEUR_NOM" NOT NULL ENABLE);
+--------------------------------------------------------
+--  Constraints for Table RENDEZVOUS
+--------------------------------------------------------
+
+  ALTER TABLE "PETMANAGER"."RENDEZVOUS" ADD CONSTRAINT "PK_RENDEZVOUS" PRIMARY KEY ("IDRDV") ENABLE;
+  ALTER TABLE "PETMANAGER"."RENDEZVOUS" MODIFY ("IDEMPLOYE" CONSTRAINT "NN_RDV_EMPLOYE" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."RENDEZVOUS" MODIFY ("IDANIMAL" CONSTRAINT "NN_RDV_ANIMAL" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."RENDEZVOUS" MODIFY ("HEURE" CONSTRAINT "NN_RDV_HEURE" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."RENDEZVOUS" MODIFY ("DATERDV" CONSTRAINT "NN_RDV_DATE" NOT NULL ENABLE);
+--------------------------------------------------------
+--  Constraints for Table STOCK
+--------------------------------------------------------
+
+  ALTER TABLE "PETMANAGER"."STOCK" ADD CONSTRAINT "UQ_STOCK_NOM" UNIQUE ("NOM") ENABLE;
+  ALTER TABLE "PETMANAGER"."STOCK" ADD CONSTRAINT "PK_STOCK" PRIMARY KEY ("IDPRODUIT") ENABLE;
+  ALTER TABLE "PETMANAGER"."STOCK" ADD CONSTRAINT "CK_STOCK_STATUT" CHECK (STATUT IN ('Disponible', 'Stock bas', 'Rupture', 'Expire')) ENABLE;
+  ALTER TABLE "PETMANAGER"."STOCK" ADD CONSTRAINT "CK_STOCK_CATEGORIE" CHECK (CATEGORIE IN ('Alimentation', UNISTR('M\00E9dicament'), UNISTR('\00C9quipement'))) ENABLE;
+  ALTER TABLE "PETMANAGER"."STOCK" ADD CONSTRAINT "CK_STOCK_PRIX" CHECK (PRIXUNITAIRE > 0) ENABLE;
+  ALTER TABLE "PETMANAGER"."STOCK" ADD CONSTRAINT "CK_STOCK_SEUIL" CHECK (SEUILMINIMAL >= 0) ENABLE;
+  ALTER TABLE "PETMANAGER"."STOCK" ADD CONSTRAINT "CK_STOCK_QUANTITE" CHECK (QUANTITE >= 0) ENABLE;
+  ALTER TABLE "PETMANAGER"."STOCK" MODIFY ("EMPLACEMENT" CONSTRAINT "NN_STOCK_EMPLACEMENT" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."STOCK" MODIFY ("DATEEXPIRATION" CONSTRAINT "NN_STOCK_DATE" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."STOCK" MODIFY ("PRIXUNITAIRE" CONSTRAINT "NN_STOCK_PRIX" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."STOCK" MODIFY ("SEUILMINIMAL" CONSTRAINT "NN_STOCK_SEUIL" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."STOCK" MODIFY ("QUANTITE" CONSTRAINT "NN_STOCK_QUANTITE" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."STOCK" MODIFY ("CATEGORIE" CONSTRAINT "NN_STOCK_CATEGORIE" NOT NULL ENABLE);
+  ALTER TABLE "PETMANAGER"."STOCK" MODIFY ("NOM" CONSTRAINT "NN_STOCK_NOM" NOT NULL ENABLE);
+--------------------------------------------------------
+--  Ref Constraints for Table COMMANDE
+--------------------------------------------------------
+
+  ALTER TABLE "PETMANAGER"."COMMANDE" ADD CONSTRAINT "FK_CMD_EMPLOYE" FOREIGN KEY ("IDEMPLOYE")
+	  REFERENCES "PETMANAGER"."EMPLOYE" ("IDEMPLOYE") ENABLE;
+  ALTER TABLE "PETMANAGER"."COMMANDE" ADD CONSTRAINT "FK_CMD_FOURNISSEUR" FOREIGN KEY ("IDFOURNISSEUR")
+	  REFERENCES "PETMANAGER"."FOURNISSEUR" ("IDFOURNISSEUR") ENABLE;
+--------------------------------------------------------
+--  Ref Constraints for Table RENDEZVOUS
+--------------------------------------------------------
+
+  ALTER TABLE "PETMANAGER"."RENDEZVOUS" ADD CONSTRAINT "FK_RDV_ANIMAL" FOREIGN KEY ("IDANIMAL")
+	  REFERENCES "PETMANAGER"."ANIMAL" ("IDANIMAL") ON DELETE CASCADE ENABLE;
+  ALTER TABLE "PETMANAGER"."RENDEZVOUS" ADD CONSTRAINT "FK_RDV_EMPLOYE" FOREIGN KEY ("IDEMPLOYE")
+	  REFERENCES "PETMANAGER"."EMPLOYE" ("IDEMPLOYE") ENABLE;
