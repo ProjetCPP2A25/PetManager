@@ -1,0 +1,1562 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>GPetManager</class>
+ <widget class="QMainWindow" name="GPetManager">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1366</width>
+    <height>768</height>
+   </rect>
+  </property>
+  <property name="minimumSize">
+   <size>
+    <width>1280</width>
+    <height>700</height>
+   </size>
+  </property>
+  <property name="font">
+   <font>
+    <family>Segoe UI</family>
+    <pointsize>10</pointsize>
+   </font>
+  </property>
+  <property name="windowTitle">
+   <string>Pet Manager - Smart Pet Care Center</string>
+  </property>
+  <property name="windowIcon">
+   <iconset resource="ressources.qrc">
+    <normaloff>:/icones/logo.png</normaloff>:/icones/logo.png</iconset>
+  </property>
+  <widget class="QWidget" name="centralwidget">
+   <property name="styleSheet">
+    <string>#centralwidget { background-color:#F4F8F8; }
+#contenuStock { background-color:#F4F8F8; }
+
+/* ----- Champs de saisie (style commun à toute l'application) ----- */
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit {
+  border:1px solid #D5E0E0; border-radius:6px; padding:0 10px;
+  background:white; color:#1E3A3A; font-size:13px; min-height:30px; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus {
+  border:1px solid #2A8C86; }
+QComboBox::drop-down, QDateEdit::drop-down {
+  subcontrol-origin:padding; subcontrol-position:center right; width:30px; border:none; }
+QComboBox::down-arrow, QDateEdit::down-arrow {
+  image:url(:/icones/fleche_bas.png); width:12px; height:12px; }
+QComboBox QAbstractItemView {
+  background:white; color:#1E3A3A; border:1px solid #D5E0E0; outline:0; padding:4px;
+  selection-background-color:#E6F2F1; selection-color:#1E3A3A; }
+QComboBox QAbstractItemView::item {
+  min-height:30px; padding-left:8px; color:#1E3A3A; background:white; }
+QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected {
+  background:#E6F2F1; color:#1E3A3A; }
+QSpinBox::up-button, QDoubleSpinBox::up-button {
+  subcontrol-origin:border; subcontrol-position:top right; width:28px;
+  border:none; border-left:1px solid #E0E8E8; border-top-right-radius:6px; }
+QSpinBox::down-button, QDoubleSpinBox::down-button {
+  subcontrol-origin:border; subcontrol-position:bottom right; width:28px;
+  border:none; border-left:1px solid #E0E8E8; border-bottom-right-radius:6px; }
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background:#E6F2F1; }
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image:url(:/icones/fleche_haut.png); width:10px; height:10px; }
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image:url(:/icones/fleche_bas.png); width:10px; height:10px; }
+
+/* ----- Barre de défilement ----- */
+QScrollArea { background:transparent; border:none; }
+QScrollBar:vertical { background:transparent; width:10px; margin:0; }
+QScrollBar::handle:vertical { background:#C5D6D5; border-radius:5px; min-height:40px; }
+QScrollBar::handle:vertical:hover { background:#2A8C86; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:none; }
+QScrollBar:horizontal { background:transparent; height:10px; margin:0; }
+QScrollBar::handle:horizontal { background:#C5D6D5; border-radius:5px; min-width:40px; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width:0; }
+
+QToolTip { background:white; color:#1E3A3A; border:1px solid #D5E0E0; padding:4px; }</string>
+   </property>
+   <layout class="QHBoxLayout" name="layoutPrincipal">
+    <property name="spacing">
+     <number>0</number>
+    </property>
+    <property name="leftMargin">
+     <number>0</number>
+    </property>
+    <property name="topMargin">
+     <number>0</number>
+    </property>
+    <property name="rightMargin">
+     <number>0</number>
+    </property>
+    <property name="bottomMargin">
+     <number>0</number>
+    </property>
+    <item>
+     <widget class="QFrame" name="frameSidebar">
+      <property name="minimumSize">
+       <size>
+        <width>215</width>
+        <height>0</height>
+       </size>
+      </property>
+      <property name="maximumSize">
+       <size>
+        <width>215</width>
+        <height>16777215</height>
+       </size>
+      </property>
+      <property name="styleSheet">
+       <string>.QFrame { background-color:white; border:none; border-right:1px solid #E0E8E8; }
+QPushButton { text-align:left; padding-left:15px; border:none; border-radius:8px;
+  color:#1E3A3A; font-size:14px; background:transparent; }
+QPushButton:hover { background-color:#E6F2F1; }
+QPushButton:checked { background-color:#2A8C86; color:white; font-weight:bold; }</string>
+      </property>
+      <widget class="QLabel" name="lblLogo">
+       <property name="geometry">
+        <rect>
+         <x>42</x>
+         <y>10</y>
+         <width>130</width>
+         <height>130</height>
+        </rect>
+       </property>
+       <property name="toolTip">
+        <string>Pet Manager - Smart Pet Care Center</string>
+       </property>
+       <property name="pixmap">
+        <pixmap resource="ressources.qrc">:/icones/logo.png</pixmap>
+       </property>
+       <property name="scaledContents">
+        <bool>true</bool>
+       </property>
+      </widget>
+      <widget class="QPushButton" name="btnRendezVous">
+       <property name="geometry">
+        <rect>
+         <x>10</x>
+         <y>248</y>
+         <width>195</width>
+         <height>42</height>
+        </rect>
+       </property>
+       <property name="cursor">
+        <cursorShape>PointingHandCursor</cursorShape>
+       </property>
+       <property name="text">
+        <string>   Rendez-vous</string>
+       </property>
+       <property name="icon">
+        <iconset resource="ressources.qrc">
+         <normaloff>:/icones/calendar_dark.png</normaloff>
+         <normalon>:/icones/calendar_white.png</normalon>:/icones/calendar_dark.png</iconset>
+       </property>
+       <property name="iconSize">
+        <size>
+         <width>20</width>
+         <height>20</height>
+        </size>
+       </property>
+       <property name="checkable">
+        <bool>true</bool>
+       </property>
+       <property name="autoExclusive">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </widget>
+    </item>
+    <item>
+     <layout class="QVBoxLayout" name="layoutDroite">
+      <property name="spacing">
+       <number>0</number>
+      </property>
+      <property name="leftMargin">
+       <number>0</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="rightMargin">
+       <number>0</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
+      <item>
+       <widget class="QFrame" name="frameHeader">
+        <property name="minimumSize">
+         <size>
+          <width>0</width>
+          <height>80</height>
+         </size>
+        </property>
+        <property name="maximumSize">
+         <size>
+          <width>16777215</width>
+          <height>80</height>
+         </size>
+        </property>
+        <property name="styleSheet">
+         <string>.QFrame { background-color:#F4F8F8; border:none; border-bottom:1px solid #E0E8E8; }</string>
+        </property>
+        <layout class="QHBoxLayout" name="layoutHeader">
+         <property name="spacing">
+          <number>10</number>
+         </property>
+         <property name="leftMargin">
+          <number>20</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>25</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="lblIconeTitre">
+           <property name="minimumSize">
+            <size>
+             <width>34</width>
+             <height>34</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>34</width>
+             <height>34</height>
+            </size>
+           </property>
+           <property name="text">
+            <string />
+           </property>
+           <property name="scaledContents">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="lblTitre">
+           <property name="styleSheet">
+            <string>color:#17363A; font-size:26px; font-weight:bold;</string>
+           </property>
+           <property name="text">
+            <string>Gestion de stock</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="espaceHeader">
+           <property name="orientation">
+            <enum>Qt::Orientation::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btnNotif">
+           <property name="minimumSize">
+            <size>
+             <width>40</width>
+             <height>40</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>40</width>
+             <height>40</height>
+            </size>
+           </property>
+           <property name="cursor">
+            <cursorShape>PointingHandCursor</cursorShape>
+           </property>
+           <property name="toolTip">
+            <string>Notifications du stock</string>
+           </property>
+           <property name="styleSheet">
+            <string>QPushButton{border:none;background:transparent;font-size:22px;} QPushButton:hover{background:#E6F2F1;border-radius:8px;}</string>
+           </property>
+           <property name="text">
+            <string />
+           </property>
+           <property name="icon">
+            <iconset resource="ressources.qrc">
+             <normaloff>:/icones/bell_teal.png</normaloff>:/icones/bell_teal.png</iconset>
+           </property>
+           <property name="iconSize">
+            <size>
+             <width>24</width>
+             <height>24</height>
+            </size>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="espaceAvatar">
+           <property name="orientation">
+            <enum>Qt::Orientation::Horizontal</enum>
+           </property>
+           <property name="sizeType">
+            <enum>QSizePolicy::Policy::Fixed</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>10</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+         <item>
+          <widget class="QLabel" name="lblAvatar">
+           <property name="minimumSize">
+            <size>
+             <width>44</width>
+             <height>44</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>44</width>
+             <height>44</height>
+            </size>
+           </property>
+           <property name="styleSheet">
+            <string>border:2px solid #2A8C86; border-radius:22px; background:white;</string>
+           </property>
+           <property name="text">
+            <string />
+           </property>
+           <property name="alignment">
+            <set>Qt::AlignmentFlag::AlignCenter</set>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QWidget" name="widgetUtilisateur" native="true">
+           <property name="minimumSize">
+            <size>
+             <width>150</width>
+             <height>44</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>150</width>
+             <height>44</height>
+            </size>
+           </property>
+           <widget class="QLabel" name="lblNomMedecin">
+            <property name="geometry">
+             <rect>
+              <x>0</x>
+              <y>2</y>
+              <width>150</width>
+              <height>20</height>
+             </rect>
+            </property>
+            <property name="styleSheet">
+             <string>color:#17363A; font-size:13px; font-weight:bold;</string>
+            </property>
+            <property name="text">
+             <string>Dr. Sami Ben Ali</string>
+            </property>
+           </widget>
+           <widget class="QLabel" name="lblRole">
+            <property name="geometry">
+             <rect>
+              <x>0</x>
+              <y>22</y>
+              <width>150</width>
+              <height>18</height>
+             </rect>
+            </property>
+            <property name="styleSheet">
+             <string>color:#6B8080; font-size:10px;</string>
+            </property>
+            <property name="text">
+             <string>Médecin Vétérinaire</string>
+            </property>
+           </widget>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QStackedWidget" name="SWModules">
+        <property name="currentIndex">
+         <number>0</number>
+        </property>
+        <widget class="QWidget" name="pageRendezVous">
+         <property name="styleSheet">
+          <string notr="true">QWidget#pageRendezVous { background-color: #F4F8F8; }
+QLabel { background: transparent; color: #1E3A3A; }
+
+/* champs de saisie */
+QLineEdit, QComboBox, QDateEdit, QTimeEdit {
+    border: 1px solid #D5E0E0; border-radius: 6px; padding: 0 10px;
+    background: white; color: #1E3A3A; font-size: 13px; min-height: 30px; }
+QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QTimeEdit:focus { border: 1px solid #2A8C86; }
+QComboBox::drop-down, QDateEdit::drop-down {
+    subcontrol-origin: padding; subcontrol-position: center right; width: 30px; border: none; }
+QComboBox::down-arrow, QDateEdit::down-arrow {
+    image: url(:/icones/fleche_bas.png); width: 12px; height: 12px; }
+QTimeEdit::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 24px; border: none; }
+QTimeEdit::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 24px; border: none; }
+QTimeEdit::up-arrow { image: url(:/icones/fleche_haut.png); width: 10px; height: 10px; }
+QTimeEdit::down-arrow { image: url(:/icones/fleche_bas.png); width: 10px; height: 10px; }
+QComboBox QAbstractItemView {
+    background: white; color: #1E3A3A; border: 1px solid #D5E0E0; outline: 0; padding: 4px;
+    selection-background-color: #E6F2F1; selection-color: #1E3A3A; }
+QComboBox QAbstractItemView::item { min-height: 30px; padding-left: 8px; color: #1E3A3A; background: white; }
+QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected {
+    background: #E6F2F1; color: #1E3A3A; }
+QCalendarWidget QWidget { background-color: white; color: #1E3A3A; }
+QCalendarWidget QToolButton { color: #17363A; background-color: white; font-weight: bold; }
+QCalendarWidget QAbstractItemView:enabled {
+    background-color: white; color: #1E3A3A; selection-background-color: #2A8C86; selection-color: white; }
+QCalendarWidget QAbstractItemView:disabled { color: #9BB0B0; }
+
+/* cadres : formulaire et détails */
+QScrollArea#scrollStatsRdv, QScrollArea#scrollStatsRdv &gt; QWidget &gt; QWidget { background: transparent; border: none; }
+QWidget#contenuStatsRdv { background: transparent; }
+QFrame#frameFormRdv, QFrame#frameDetailsRdv, QFrame#frameStatsRdv {
+    background: white; border: 1px solid #E0E8E8; border-radius: 10px; }
+QLabel#lblTitreFormRdv, QLabel#lblTitreDetailsRdv, QLabel#lblTitreStatsRdv {
+    background: #2A8C86; color: white; font-weight: bold; font-size: 14px; padding: 11px 18px;
+    border: none; border-top-left-radius: 10px; border-top-right-radius: 10px; }
+QLabel#lblStatsSousTitre0Rdv, QLabel#lblStatsSousTitre1Rdv, QLabel#lblStatsSousTitre2Rdv {
+    color: #17363A; font-weight: bold; font-size: 13px; }
+QLabel#lblStatsResumeRdv, QLabel#lblStatsResumeFinRdv {
+    color: #44585C; font-size: 12px; }
+QLabel#lblChamp0Rdv, QLabel#lblChamp1Rdv, QLabel#lblChamp2Rdv,
+QLabel#lblChamp3Rdv, QLabel#lblChamp4Rdv, QLabel#lblChamp5Rdv, QLabel#lblChamp6Rdv {
+    color: #6B8080; font-size: 12px; border: none; background: transparent; }
+QLabel#lblDetCle0Rdv, QLabel#lblDetCle1Rdv, QLabel#lblDetCle2Rdv, QLabel#lblDetCle3Rdv,
+QLabel#lblDetCle4Rdv, QLabel#lblDetCle5Rdv, QLabel#lblDetCle6Rdv, QLabel#lblDetCle7Rdv {
+    color: #6B8080; font-size: 13px; border: none; background: transparent; }
+QLabel#lblDetVal0Rdv, QLabel#lblDetVal1Rdv, QLabel#lblDetVal2Rdv,
+QLabel#lblDetVal4Rdv, QLabel#lblDetVal5Rdv, QLabel#lblDetVal6Rdv, QLabel#lblDetVal7Rdv {
+    color: #17363A; font-size: 13px; font-weight: bold; border: none; background: transparent; }
+
+/* boutons */
+QPushButton#btnAjouterRdv, QPushButton#btnStatsRdv, QPushButton#btnEnregistrerRdv, QPushButton#btnExporterRdv, QPushButton#btnExporterStatsRdv {
+    background: #2A8C86; color: white; border: none; border-radius: 8px;
+    font-weight: bold; font-size: 13px; padding: 0 18px; }
+QPushButton#btnAjouterRdv:hover, QPushButton#btnEnregistrerRdv:hover,
+QPushButton#btnExporterRdv:hover, QPushButton#btnStatsRdv:hover,
+    QPushButton#btnExporterStatsRdv:hover { background: #1F6F6B; }
+QPushButton#btnAnnulerRdv, QPushButton#btnFermerStatsRdv,
+QPushButton#btnCalendrierRdv, QPushButton#btnFermerCalendrierRdv,
+QPushButton#btnFermerDetailsRdv {
+    background: white; color: #2A8C86; border: 1px solid #2A8C86; border-radius: 8px;
+    font-weight: bold; font-size: 13px; }
+QPushButton#btnAnnulerRdv:hover, QPushButton#btnFermerStatsRdv:hover,
+QPushButton#btnCalendrierRdv:hover, QPushButton#btnFermerCalendrierRdv:hover,
+QPushButton#btnFermerDetailsRdv:hover { background: #E6F2F1; }
+
+/* calendrier : navigation entre les mois, plus discrete que les actions */
+QPushButton#btnMoisPrecedentRdv, QPushButton#btnMoisSuivantRdv, QPushButton#btnAujourdhuiRdv {
+    background: #F4F8F8; color: #2A8C86; border: 1px solid #D5E0E0; border-radius: 8px;
+    font-weight: bold; font-size: 13px; padding: 0 12px; }
+QPushButton#btnMoisPrecedentRdv:hover, QPushButton#btnMoisSuivantRdv:hover,
+QPushButton#btnAujourdhuiRdv:hover { background: #E6F2F1; border: 1px solid #2A8C86; }
+
+/* calendrier : le cadre et ses textes, alignes sur les autres panneaux */
+QFrame#frameCalendrierRdv {
+    background: white; border: 1px solid #E0E8E8; border-radius: 10px; }
+QLabel#lblMoisRdv { color: #17363A; font-size: 15px; font-weight: bold; }
+QLabel#lblInfoCalendrierRdv { color: #6B8080; font-size: 12px; }
+
+/* calendrier : meme tableau que la liste des rendez-vous */
+QTableWidget#tableCalendrierRdv {
+    background: white; color: #1E3A3A; font-size: 12px; border: 1px solid #E0E8E8;
+    border-radius: 10px; gridline-color: #EDF2F2;
+    selection-background-color: #D6ECE9; selection-color: #17363A; }
+QTableWidget#tableCalendrierRdv::item { padding: 4px; }
+QTableWidget#tableCalendrierRdv QHeaderView::section {
+    background: white; color: #17363A; font-weight: bold; padding: 9px 8px;
+    border: none; border-bottom: 1px solid #E0E8E8; }
+QTableWidget#tableCalendrierRdv QTableCornerButton::section { background: white; border: none; }
+
+/* tableau */
+QTableView#tableRdv {
+    background: white; color: #1E3A3A; font-size: 13px; border: 1px solid #E0E8E8;
+    border-radius: 10px; selection-background-color: #E6F2F1; selection-color: #1E3A3A; }
+QTableView#tableRdv QHeaderView::section {
+    background: white; color: #17363A; font-weight: bold; padding: 10px 8px;
+    border: none; border-bottom: 1px solid #E0E8E8; }
+QTableView#tableRdv QTableCornerButton::section { background: white; border: none; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
+QScrollBar::handle:vertical { background: #C5D6D5; border-radius: 5px; min-height: 40px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
+</string>
+         </property>
+         <layout class="QVBoxLayout" name="layoutPageRdv">
+          <property name="spacing">
+           <number>16</number>
+          </property>
+          <property name="leftMargin">
+           <number>30</number>
+          </property>
+          <property name="topMargin">
+           <number>24</number>
+          </property>
+          <property name="rightMargin">
+           <number>30</number>
+          </property>
+          <property name="bottomMargin">
+           <number>24</number>
+          </property>
+          <item>
+           <layout class="QHBoxLayout" name="layoutOutilsRdv">
+            <property name="spacing">
+             <number>12</number>
+            </property>
+            <item>
+             <widget class="QLineEdit" name="txtRechercheRdv">
+              <property name="minimumSize">
+               <size>
+                <width>170</width>
+                <height>36</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>280</width>
+                <height>36</height>
+               </size>
+              </property>
+              <property name="placeholderText">
+               <string>Rechercher par ID ...</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="lblStatutRdv">
+              <property name="text">
+               <string>Statut :</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cmbStatutRdv">
+              <property name="minimumSize">
+               <size>
+                <width>120</width>
+                <height>36</height>
+               </size>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="lblTriRdv">
+              <property name="text">
+               <string>Trier par :</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="cmbTriRdv">
+              <property name="minimumSize">
+               <size>
+                <width>170</width>
+                <height>36</height>
+               </size>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="spacerOutilsRdv">
+              <property name="orientation">
+               <enum>Qt::Orientation::Horizontal</enum>
+              </property>
+              <property name="sizeHint" stdset="0">
+               <size>
+                <width>40</width>
+                <height>20</height>
+               </size>
+              </property>
+             </spacer>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btnCalendrierRdv">
+              <property name="minimumSize">
+               <size>
+                <width>150</width>
+                <height>38</height>
+               </size>
+              </property>
+              <property name="cursor">
+               <cursorShape>PointingHandCursor</cursorShape>
+              </property>
+              <property name="text">
+               <string>Calendrier</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btnStatsRdv">
+              <property name="minimumSize">
+               <size>
+                <width>150</width>
+                <height>38</height>
+               </size>
+              </property>
+              <property name="cursor">
+               <cursorShape>PointingHandCursor</cursorShape>
+              </property>
+              <property name="text">
+               <string>Statistiques</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btnAjouterRdv">
+              <property name="minimumSize">
+               <size>
+                <width>110</width>
+                <height>38</height>
+               </size>
+              </property>
+              <property name="cursor">
+               <cursorShape>PointingHandCursor</cursorShape>
+              </property>
+              <property name="text">
+               <string>+ Ajouter</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="layoutCorpsRdv" stretch="1,0">
+            <property name="spacing">
+             <number>20</number>
+            </property>
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <layout class="QVBoxLayout" name="layoutGaucheRdv" stretch="1,0,0,0">
+              <property name="spacing">
+               <number>16</number>
+              </property>
+              <property name="leftMargin">
+               <number>0</number>
+              </property>
+              <property name="topMargin">
+               <number>0</number>
+              </property>
+              <property name="rightMargin">
+               <number>0</number>
+              </property>
+              <property name="bottomMargin">
+               <number>0</number>
+              </property>
+              <item>
+               <widget class="QTableView" name="tableRdv">
+                <property name="editTriggers">
+                 <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
+                </property>
+                <property name="selectionMode">
+                 <enum>QAbstractItemView::SelectionMode::SingleSelection</enum>
+                </property>
+                <property name="selectionBehavior">
+                 <enum>QAbstractItemView::SelectionBehavior::SelectRows</enum>
+                </property>
+                <property name="showGrid">
+                 <bool>false</bool>
+                </property>
+                <attribute name="horizontalHeaderStretchLastSection">
+                 <bool>true</bool>
+                </attribute>
+                <attribute name="verticalHeaderVisible">
+                 <bool>false</bool>
+                </attribute>
+               </widget>
+              </item>
+              <item>
+               <widget class="QFrame" name="frameCalendrierRdv">
+                <property name="visible">
+                 <bool>false</bool>
+                </property>
+                <layout class="QVBoxLayout" name="layoutFrameCalendrierRdv">
+                 <property name="spacing">
+                  <number>12</number>
+                 </property>
+                 <property name="leftMargin">
+                  <number>18</number>
+                 </property>
+                 <property name="topMargin">
+                  <number>14</number>
+                 </property>
+                 <property name="rightMargin">
+                  <number>18</number>
+                 </property>
+                 <property name="bottomMargin">
+                  <number>14</number>
+                 </property>
+                 <item>
+                  <layout class="QHBoxLayout" name="layoutEnteteCalendrierRdv">
+                   <property name="spacing">
+                    <number>10</number>
+                   </property>
+                   <item>
+                    <widget class="QPushButton" name="btnMoisPrecedentRdv">
+                     <property name="minimumSize">
+                      <size>
+                       <width>44</width>
+                       <height>34</height>
+                      </size>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>&lt;</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblMoisRdv">
+                     <property name="minimumSize">
+                      <size>
+                       <width>190</width>
+                       <height>0</height>
+                      </size>
+                     </property>
+                     <property name="alignment">
+                      <set>Qt::AlignmentFlag::AlignCenter</set>
+                     </property>
+                     <property name="text">
+                      <string />
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QPushButton" name="btnMoisSuivantRdv">
+                     <property name="minimumSize">
+                      <size>
+                       <width>44</width>
+                       <height>34</height>
+                      </size>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>&gt;</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QPushButton" name="btnAujourdhuiRdv">
+                     <property name="minimumSize">
+                      <size>
+                       <width>120</width>
+                       <height>34</height>
+                      </size>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>Aujourd'hui</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <spacer name="spacerCalendrierRdv">
+                     <property name="orientation">
+                      <enum>Qt::Orientation::Horizontal</enum>
+                     </property>
+                     <property name="sizeHint" stdset="0">
+                      <size>
+                       <width>40</width>
+                       <height>20</height>
+                      </size>
+                     </property>
+                    </spacer>
+                   </item>
+                   <item>
+                    <widget class="QPushButton" name="btnFermerCalendrierRdv">
+                     <property name="minimumSize">
+                      <size>
+                       <width>110</width>
+                       <height>34</height>
+                      </size>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>Fermer</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </item>
+                 <item>
+                  <widget class="QTableWidget" name="tableCalendrierRdv">
+                   <property name="minimumSize">
+                    <size>
+                     <width>0</width>
+                     <height>380</height>
+                    </size>
+                   </property>
+                   <property name="editTriggers">
+                    <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
+                   </property>
+                   <property name="selectionMode">
+                    <enum>QAbstractItemView::SelectionMode::SingleSelection</enum>
+                   </property>
+                   <property name="showGrid">
+                    <bool>true</bool>
+                   </property>
+                   <property name="wordWrap">
+                    <bool>true</bool>
+                   </property>
+                   <attribute name="verticalHeaderVisible">
+                    <bool>false</bool>
+                   </attribute>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QLabel" name="lblInfoCalendrierRdv">
+                   <property name="minimumSize">
+                    <size>
+                     <width>0</width>
+                     <height>42</height>
+                    </size>
+                   </property>
+                   <property name="textFormat">
+                    <enum>Qt::TextFormat::RichText</enum>
+                   </property>
+                   <property name="wordWrap">
+                    <bool>true</bool>
+                   </property>
+                   <property name="text">
+                    <string />
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </widget>
+              </item>
+              <item>
+               <widget class="QFrame" name="frameDetailsRdv">
+                <property name="minimumSize">
+                 <size>
+                  <width>0</width>
+                  <height>230</height>
+                 </size>
+                </property>
+                <property name="maximumSize">
+                 <size>
+                  <width>16777215</width>
+                  <height>230</height>
+                 </size>
+                </property>
+                <layout class="QVBoxLayout" name="layoutFrameDetailsRdv">
+                 <property name="spacing">
+                  <number>0</number>
+                 </property>
+                 <property name="leftMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="topMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="rightMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="bottomMargin">
+                  <number>0</number>
+                 </property>
+                 <item>
+                  <widget class="QLabel" name="lblTitreDetailsRdv">
+                   <property name="text">
+                    <string>Détails du rendez-vous</string>
+                   </property>
+                   <property name="minimumSize">
+                    <size>
+                     <width>0</width>
+                     <height>46</height>
+                    </size>
+                   </property>
+                   <property name="maximumSize">
+                    <size>
+                     <width>16777215</width>
+                     <height>46</height>
+                    </size>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <layout class="QGridLayout" name="layoutDetailsRdv">
+                   <property name="leftMargin">
+                    <number>20</number>
+                   </property>
+                   <property name="topMargin">
+                    <number>14</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>20</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>14</number>
+                   </property>
+                   <property name="horizontalSpacing">
+                    <number>14</number>
+                   </property>
+                   <property name="verticalSpacing">
+                    <number>10</number>
+                   </property>
+                   <item row="0" column="0">
+                    <widget class="QLabel" name="lblDetCle0Rdv">
+                     <property name="text">
+                      <string>ID</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="1">
+                    <widget class="QLabel" name="lblDetVal0Rdv">
+                     <property name="text">
+                      <string />
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="0">
+                    <widget class="QLabel" name="lblDetCle1Rdv">
+                     <property name="text">
+                      <string>Date</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="1">
+                    <widget class="QLabel" name="lblDetVal1Rdv">
+                     <property name="text">
+                      <string />
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="0">
+                    <widget class="QLabel" name="lblDetCle2Rdv">
+                     <property name="text">
+                      <string>Heure</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="1">
+                    <widget class="QLabel" name="lblDetVal2Rdv">
+                     <property name="text">
+                      <string />
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="0">
+                    <widget class="QLabel" name="lblDetCle3Rdv">
+                     <property name="text">
+                      <string>Statut</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="1">
+                    <widget class="QLabel" name="lblDetVal3Rdv">
+                     <property name="text">
+                      <string />
+                     </property>
+                     <property name="maximumSize">
+                      <size>
+                       <width>130</width>
+                       <height>26</height>
+                      </size>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="3">
+                    <widget class="QLabel" name="lblDetCle4Rdv">
+                     <property name="text">
+                      <string>ID Animal</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="4">
+                    <widget class="QLabel" name="lblDetVal4Rdv">
+                     <property name="text">
+                      <string />
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="3">
+                    <widget class="QLabel" name="lblDetCle5Rdv">
+                     <property name="text">
+                      <string>Animal</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="1" column="4">
+                    <widget class="QLabel" name="lblDetVal5Rdv">
+                     <property name="text">
+                      <string />
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="3">
+                    <widget class="QLabel" name="lblDetCle6Rdv">
+                     <property name="text">
+                      <string>Motif</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="4">
+                    <widget class="QLabel" name="lblDetVal6Rdv">
+                     <property name="text">
+                      <string />
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="3">
+                    <widget class="QLabel" name="lblDetCle7Rdv">
+                     <property name="text">
+                      <string>Employé</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="3" column="4">
+                    <widget class="QLabel" name="lblDetVal7Rdv">
+                     <property name="text">
+                      <string />
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="0" column="2">
+                    <spacer name="spacerDetRdv">
+                     <property name="orientation">
+                      <enum>Qt::Orientation::Horizontal</enum>
+                     </property>
+                     <property name="sizeType">
+                      <enum>QSizePolicy::Policy::Fixed</enum>
+                     </property>
+                     <property name="sizeHint" stdset="0">
+                      <size>
+                       <width>120</width>
+                       <height>20</height>
+                      </size>
+                     </property>
+                    </spacer>
+                   </item>
+                   <item row="0" column="5">
+                    <spacer name="spacerFinDetRdv">
+                     <property name="orientation">
+                      <enum>Qt::Orientation::Horizontal</enum>
+                     </property>
+                     <property name="sizeHint" stdset="0">
+                      <size>
+                       <width>40</width>
+                       <height>20</height>
+                      </size>
+                     </property>
+                    </spacer>
+                   </item>
+                   <item row="4" column="5">
+                    <widget class="QPushButton" name="btnFermerDetailsRdv">
+                     <property name="maximumSize">
+                      <size>
+                       <width>130</width>
+                       <height>36</height>
+                      </size>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>Fermer</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="4" column="3" colspan="2">
+                    <widget class="QPushButton" name="btnExporterRdv">
+                     <property name="maximumSize">
+                      <size>
+                       <width>150</width>
+                       <height>36</height>
+                      </size>
+                     </property>
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>Exporter</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </item>
+                </layout>
+               </widget>
+              </item>
+              <item>
+               <spacer name="spacerBasGaucheRdv">
+                <property name="orientation">
+                 <enum>Qt::Orientation::Vertical</enum>
+                </property>
+                <property name="sizeHint" stdset="0">
+                 <size>
+                  <width>20</width>
+                  <height>0</height>
+                 </size>
+                </property>
+               </spacer>
+              </item>
+             </layout>
+            </item>
+            <item>
+             <layout class="QVBoxLayout" name="layoutDroiteRdv">
+              <property name="spacing">
+               <number>0</number>
+              </property>
+              <property name="leftMargin">
+               <number>0</number>
+              </property>
+              <property name="topMargin">
+               <number>0</number>
+              </property>
+              <property name="rightMargin">
+               <number>0</number>
+              </property>
+              <property name="bottomMargin">
+               <number>0</number>
+              </property>
+              <item>
+               <widget class="QFrame" name="frameFormRdv">
+                <property name="minimumSize">
+                 <size>
+                  <width>320</width>
+                  <height>0</height>
+                 </size>
+                </property>
+                <property name="maximumSize">
+                 <size>
+                  <width>320</width>
+                  <height>16777215</height>
+                 </size>
+                </property>
+                <layout class="QVBoxLayout" name="layoutFrameFormRdv">
+                 <property name="spacing">
+                  <number>0</number>
+                 </property>
+                 <property name="leftMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="topMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="rightMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="bottomMargin">
+                  <number>0</number>
+                 </property>
+                 <item>
+                  <widget class="QLabel" name="lblTitreFormRdv">
+                   <property name="text">
+                    <string>Ajouter un rendez-vous</string>
+                   </property>
+                   <property name="minimumSize">
+                    <size>
+                     <width>0</width>
+                     <height>46</height>
+                    </size>
+                   </property>
+                   <property name="maximumSize">
+                    <size>
+                     <width>16777215</width>
+                     <height>46</height>
+                    </size>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <layout class="QVBoxLayout" name="layoutChampsRdv">
+                   <property name="spacing">
+                    <number>6</number>
+                   </property>
+                   <property name="leftMargin">
+                    <number>20</number>
+                   </property>
+                   <property name="topMargin">
+                    <number>14</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>20</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>18</number>
+                   </property>
+                   <item>
+                    <widget class="QLabel" name="lblChamp0Rdv">
+                     <property name="text">
+                      <string>ID du rendez-vous</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLineEdit" name="txtIdRdv">
+                     <property name="placeholderText">
+                      <string>Entrer l'ID du rendez-vous</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblChamp1Rdv">
+                     <property name="text">
+                      <string>Date</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QDateEdit" name="dateRdv">
+                     <property name="calendarPopup">
+                      <bool>true</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblChamp2Rdv">
+                     <property name="text">
+                      <string>Heure</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QTimeEdit" name="timeRdv" />
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblChamp3Rdv">
+                     <property name="text">
+                      <string>ID Animal</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLineEdit" name="txtAnimalRdv">
+                     <property name="placeholderText">
+                      <string>Entrer l'ID de l'animal</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblChamp4Rdv">
+                     <property name="text">
+                      <string>Motif</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QComboBox" name="cmbMotifRdv" />
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblChamp5Rdv">
+                     <property name="text">
+                      <string>Statut</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QComboBox" name="cmbStatutFormRdv" />
+                   </item>
+                   <item>
+                    <widget class="QLabel" name="lblChamp6Rdv">
+                     <property name="text">
+                      <string>Employé</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QComboBox" name="cmbEmployeRdv" />
+                   </item>
+                   <item>
+                    <spacer name="spacerFormRdv">
+                     <property name="orientation">
+                      <enum>Qt::Orientation::Vertical</enum>
+                     </property>
+                     <property name="sizeHint" stdset="0">
+                      <size>
+                       <width>20</width>
+                       <height>10</height>
+                      </size>
+                     </property>
+                    </spacer>
+                   </item>
+                   <item>
+                    <layout class="QHBoxLayout" name="layoutBoutonsFormRdv">
+                     <property name="spacing">
+                      <number>10</number>
+                     </property>
+                     <item>
+                      <widget class="QPushButton" name="btnAnnulerRdv">
+                       <property name="minimumSize">
+                        <size>
+                         <width>0</width>
+                         <height>38</height>
+                        </size>
+                       </property>
+                       <property name="cursor">
+                        <cursorShape>PointingHandCursor</cursorShape>
+                       </property>
+                       <property name="text">
+                        <string>Annuler</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QPushButton" name="btnEnregistrerRdv">
+                       <property name="minimumSize">
+                        <size>
+                         <width>0</width>
+                         <height>38</height>
+                        </size>
+                       </property>
+                       <property name="cursor">
+                        <cursorShape>PointingHandCursor</cursorShape>
+                       </property>
+                       <property name="text">
+                        <string>Enregistrer</string>
+                       </property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </item>
+                  </layout>
+                 </item>
+                </layout>
+               </widget>
+              </item>
+              <item>
+               <widget class="QFrame" name="frameStatsRdv">
+                <property name="visible">
+                 <bool>false</bool>
+                </property>
+                <property name="minimumSize">
+                 <size>
+                  <width>340</width>
+                  <height>0</height>
+                 </size>
+                </property>
+                <property name="maximumSize">
+                 <size>
+                  <width>340</width>
+                  <height>16777215</height>
+                 </size>
+                </property>
+                <layout class="QVBoxLayout" name="layoutFrameStatsRdv">
+                 <property name="spacing">
+                  <number>0</number>
+                 </property>
+                 <property name="leftMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="topMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="rightMargin">
+                  <number>0</number>
+                 </property>
+                 <property name="bottomMargin">
+                  <number>0</number>
+                 </property>
+                 <item>
+                  <widget class="QLabel" name="lblTitreStatsRdv">
+                   <property name="text">
+                    <string>Statistiques des rendez-vous</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QScrollArea" name="scrollStatsRdv">
+                   <property name="widgetResizable">
+                    <bool>true</bool>
+                   </property>
+                   <property name="frameShape">
+                    <enum>QFrame::Shape::NoFrame</enum>
+                   </property>
+                   <widget class="QWidget" name="contenuStatsRdv">
+                    <layout class="QVBoxLayout" name="layoutStatsRdv">
+                     <property name="spacing">
+                      <number>8</number>
+                     </property>
+                     <property name="leftMargin">
+                      <number>18</number>
+                     </property>
+                     <property name="topMargin">
+                      <number>12</number>
+                     </property>
+                     <property name="rightMargin">
+                      <number>18</number>
+                     </property>
+                     <property name="bottomMargin">
+                      <number>8</number>
+                     </property>
+                     <item>
+                      <widget class="QLabel" name="lblStatsResumeRdv">
+                       <property name="text">
+                        <string />
+                       </property>
+                       <property name="wordWrap">
+                        <bool>true</bool>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="lblStatsSousTitre0Rdv">
+                       <property name="text">
+                        <string>Jours les plus demandés</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QWidget" name="zoneJoursRdv" native="true">
+                       <property name="minimumSize">
+                        <size>
+                         <width>0</width>
+                         <height>150</height>
+                        </size>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="lblStatsSousTitre1Rdv">
+                       <property name="text">
+                        <string>Heures les plus demandées</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QWidget" name="zoneHeuresRdv" native="true">
+                       <property name="minimumSize">
+                        <size>
+                         <width>0</width>
+                         <height>150</height>
+                        </size>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="lblStatsSousTitre2Rdv">
+                       <property name="text">
+                        <string>Répartition des rendez-vous</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QWidget" name="zoneCamembertRdv" native="true">
+                       <property name="minimumSize">
+                        <size>
+                         <width>0</width>
+                         <height>320</height>
+                        </size>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QLabel" name="lblStatsResumeFinRdv">
+                       <property name="text">
+                        <string />
+                       </property>
+                       <property name="wordWrap">
+                        <bool>true</bool>
+                       </property>
+                      </widget>
+                     </item>
+                    </layout>
+                   </widget>
+                  </widget>
+                 </item>
+                 <item>
+                  <layout class="QHBoxLayout" name="layoutBoutonsStatsRdv">
+                   <property name="leftMargin">
+                    <number>18</number>
+                   </property>
+                   <property name="bottomMargin">
+                    <number>14</number>
+                   </property>
+                   <property name="rightMargin">
+                    <number>18</number>
+                   </property>
+                   <item>
+                    <widget class="QPushButton" name="btnFermerStatsRdv">
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>Fermer</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QPushButton" name="btnExporterStatsRdv">
+                     <property name="cursor">
+                      <cursorShape>PointingHandCursor</cursorShape>
+                     </property>
+                     <property name="text">
+                      <string>Exporter (PDF)</string>
+                     </property>
+                    </widget>
+                   </item>
+                  </layout>
+                 </item>
+                </layout>
+               </widget>
+              </item>
+              <item>
+               <spacer name="spacerDroiteRdv">
+                <property name="orientation">
+                 <enum>Qt::Orientation::Vertical</enum>
+                </property>
+                <property name="sizeHint" stdset="0">
+                 <size>
+                  <width>20</width>
+                  <height>40</height>
+                 </size>
+                </property>
+               </spacer>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </widget>
+      </item>
+     </layout>
+    </item>
+   </layout>
+  </widget>
+ </widget>
+ <resources>
+  <include location="ressources.qrc" />
+ </resources>
+ <connections />
+</ui>
