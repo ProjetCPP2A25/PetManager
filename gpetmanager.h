@@ -10,6 +10,7 @@
 #include <functional>
 
 #include "produit.h"
+#include "arduino.h"             // Arduino (atelier 4)
 
 class QLabel;
 class QPushButton;
@@ -60,6 +61,9 @@ private slots:
     void afficherTableau();                     // Read
     void afficherNotifications();
 
+    // ---- Arduino : réception des données de la carte (clavier 4x4) ----
+    void lireArduino();
+
 private:
     Ui::GPetManager *ui;
     Produit Etmp;                    // objet temporaire pour appeler les méthodes du modèle (seule classe du module)
@@ -79,6 +83,12 @@ private:
     // Graphique dessiné (QPainter) dans un QLabel
     QLabel *graphCategories = nullptr;
     QList<double> categoriesNombres;
+
+    // ---- Arduino (atelier 4) ----
+    Arduino A;
+    QByteArray bufferArduino;
+    void envoyerArduino(const QString &message);       // OUTPUT : Qt -> Arduino
+    void traiterArduinoStock(const QString &trame);    // demi-scénario Stock (clavier)
 
     // Configuration
     void configurerNavigation();

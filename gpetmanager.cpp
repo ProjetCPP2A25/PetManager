@@ -27,6 +27,8 @@
 #include <QStyledItemDelegate>
 #include <QGraphicsDropShadowEffect>
 #include <QRegularExpressionValidator>
+#include <QRegularExpression>
+#include <QDebug>
 #include <QApplication>
 #include <QEvent>
 #include <QPainter>
@@ -71,6 +73,16 @@ GPetManager::GPetManager(QWidget *parent)
     : QMainWindow(parent), ui(new Ui::GPetManager)
 {
     ui->setupUi(this);
+
+    // ===================== ARDUINO (atelier 4) =====================
+    int ret = A.connect_arduino();       // lancer la connexion a l'Arduino
+    switch (ret) {
+    case 0:  qDebug() << "arduino is available and connected to :" << A.getarduino_port_name(); break;
+    case 1:  qDebug() << "arduino is available but not connected to :" << A.getarduino_port_name(); break;
+    case -1: qDebug() << "arduino is not available"; break;
+    }
+    // le slot lireArduino() est lance a chaque reception de donnees de l'Arduino
+    QObject::connect(A.getserial(), SIGNAL(readyRead()), this, SLOT(lireArduino()));
 
     timerToast = new QTimer(this);
     timerToast->setSingleShot(true);
@@ -1459,4 +1471,94 @@ void GPetManager::on_btnExcelStock_clicked()
 void GPetManager::on_btnExcelSuggestionsStock_clicked()
 {
     genererFicheCommande();
+}
+
+// =====================================================================
+// === ARDUINO (atelier 4) : reception des donnees de la carte =========
+// =====================================================================
+// Chaque ligne recue de l'Arduino (terminee par \n) est traitee ici.
+void GPetManager::lireArduino()
+{
+    bufferArduino += A.read_from_arduino();
+    while (bufferArduino.contains('\n')) {                 // une ligne complete
+        const int pos = bufferArduino.indexOf('\n');
+        const QString trame = QString::fromUtf8(bufferArduino.left(pos)).trimmed();
+        bufferArduino.remove(0, pos + 1);
+        if (trame.isEmpty()) continue;
+
+        qDebug() << "Arduino -> Qt :" << trame;
+        if (trame.startsWith("PROD;") || trame.startsWith("CHERCHE;"))
+            traiterArduinoStock(trame);
+    }
+}
+
+// OUTPUT : Qt -> Arduino (une ligne terminee par \n)
+void GPetManager::envoyerArduino(const QString &message)
+{
+    qDebug() << "Qt -> Arduino :" << message;
+    A.write_to_arduino((message + "\n").toUtf8());
+}
+
+// =====================================================================
+// === MODULE STOCK : demi-scenario Arduino (clavier 4x4) ==============
+// =====================================================================
+//  PROD;id;nom;type;quantite;seuil;prix;dateJJMMAAAA;emplacement -> INSERT dans STOCK
+//  CHERCHE;id                                                    -> SELECT dans STOCK
+//  Reponses : OK | ALERTE | ERR;message | INFO;nom;quantite | INCONNU
+void GPetManager::traiterArduinoStock(const QString &trame)
+{
+    const QStringList p = trame.split(';');
+
+    // ---------- Recherche par Id (touche B) : SELECT ----------
+    if (p[0] == "CHERCHE" && p.size() == 2) {
+        Produit prod;
+        if (prod.chargerParId(p[1].toInt())) {
+            // l'ecran LCD n'affiche pas les accents
+            QString nom = prod.getNom().normalized(QString::NormalizationForm_D);
+            nom.remove(QRegularExpression("[^\\x00-\\x7F]"));
+            envoyerArduino("INFO;" + nom.left(16) + ";" + QString::number(prod.getQuantite()));
+        } else {
+            envoyerArduino("INCONNU");
+        }
+        return;
+    }
+
+    // ---------- Ajout d'un produit livre (touche A) : INSERT ----------
+    if (p[0] != "PROD" || p.size() != 9) {
+        envoyerArduino("ERR;Trame invalide");
+        return;
+    }
+
+    // Type tape au clavier : 1, 2, 3 -> categorie de la table STOCK
+    const QStringList cats = Produit::categories();   // Alimentation, Médicament, Équipement
+    const int numero = p[3].toInt();
+    const QString categorie = (numero >= 1 && numero <= cats.size()) ? cats[numero - 1] : QString();
+
+    Produit prod(p[1].toInt(), p[2], categorie, p[4].toInt(), p[5].toInt(),
+                 p[6].toDouble(), QDate::fromString(p[7], "ddMMyyyy"), p[8]);
+
+    // Meme controle de saisie que le formulaire
+    const QStringList erreurs = prod.controleSaisie(true);
+    if (!erreurs.isEmpty()) {
+        qDebug() << "Saisie Arduino refusee :" << erreurs;
+        envoyerArduino("ERR;Saisie invalide");
+        return;
+    }
+    if (Etmp.existe(prod.getIdProduit())) { envoyerArduino("ERR;Id existe deja");  return; }
+    if (Etmp.nomExiste(prod.getNom(), 0)) { envoyerArduino("ERR;Nom existe deja"); return; }
+
+    if (!prod.ajouter()) {                                 // INSERT dans la BD
+        qDebug() << "Erreur BD :" << prod.derniereErreur();
+        envoyerArduino("ERR;Echec BD");
+        return;
+    }
+
+    rafraichir();                                          // le tableau du stock se met a jour
+
+    if (prod.getQuantite() <= prod.getSeuilMin()) {
+        envoyerArduino("ALERTE");                          // ecran : "! Sous le seuil"
+        verifierStock(true);                               // metier 1 : alerte e-mail
+    } else {
+        envoyerArduino("OK");                              // ecran : "Produit ajoute"
+    }
 }

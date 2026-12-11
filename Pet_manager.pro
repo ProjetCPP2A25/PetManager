@@ -1,5 +1,5 @@
 # Projet Pet Manager - module Gestion de stock (qmake)
-QT += core gui sql network
+QT += core gui sql network serialport
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
 CONFIG += c++17
@@ -8,12 +8,14 @@ CONFIG += c++17
 msvc: QMAKE_CXXFLAGS += /utf-8
 
 SOURCES += \
+    arduino.cpp \
     connexion.cpp \
     main.cpp \
     gpetmanager.cpp \
     produit.cpp
 
 HEADERS += \
+    arduino.h \
     connexion.h \
     gpetmanager.h \
     produit.h
