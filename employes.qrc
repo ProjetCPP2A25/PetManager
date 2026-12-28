@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/">
+        <file>styles/theme_employes.qss</file>
+        <file>resources/images/logo.png</file>
+    </qresource>
+</RCC>
