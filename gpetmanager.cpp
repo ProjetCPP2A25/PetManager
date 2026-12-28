@@ -1,5 +1,6 @@
 #include "gpetmanager.h"
 #include "ui_gpetmanager.h"
+#include "employespage.h"
 
 #include <QHBoxLayout>
 #include <QVBoxLayout>
@@ -333,6 +334,10 @@ GPetManager::GPetManager(QWidget *parent)
     }
     // le slot lireArduino() est lance a chaque reception de donnees de l'Arduino
     QObject::connect(A.getserial(), SIGNAL(readyRead()), this, SLOT(lireArduino()));
+    connect(A.getserial(), &QSerialPort::errorOccurred, this, [this](QSerialPort::SerialPortError erreur) {
+        if (erreur != QSerialPort::NoError && m_employesPage)
+            m_employesPage->setArduinoDisponible(false);
+    });
     // ---------------- MODULE STOCK : initialisation ----------------
     timerToast = new QTimer(this);
     timerToast->setSingleShot(true);
@@ -353,6 +358,13 @@ GPetManager::GPetManager(QWidget *parent)
     configurerGraphiques();
     chargerParametres();
     chargerFournisseurs();
+
+    // ---------------- MODULE EMPLOYES : page intégrée ----------------
+    m_employesPage = new EmployesPage(ui->pageEmployes);
+    ui->lbl_pageEmployes->hide();
+    if (QLayout *layoutEmployes = ui->pageEmployes->layout())
+        layoutEmployes->addWidget(m_employesPage);
+    m_employesPage->setArduinoDisponible(A.getserial()->isOpen());
 
     // Panneau IA vide au démarrage
     ui->frameAlt1Stock->hide();
@@ -5133,6 +5145,10 @@ void GPetManager::lireArduino()
             traiterArduinoRdv(trame);          // carte du module Rendez-vous
         else if (trame.startsWith("TEMP;"))
             traiterArduinoTemp(trame);         // carte du module Animaux (capteur de température)
+        else if (trame.startsWith("POINTAGE;")) {
+            if (m_employesPage)
+                m_employesPage->traiterArduino(trame);
+        }
         // Module Commandes : ses messages seront traites ici
     }
 }
