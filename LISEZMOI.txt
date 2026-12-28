@@ -1,0 +1,32 @@
+PetManager_Employes - module Employés seul (Qt + Oracle / SQL Developer + Arduino)
+
+1) Base Oracle
+   - Ouvrir sql/creer_table_pointage.sql dans SQL Developer (utilisateur petmanager) et l'exécuter avec F5.
+     Il crée la table POINTAGE (la table EMPLOYE vient de base_commune_petmanager.sql).
+   - Exécuter d abord base_commune_petmanager.sql (table EMPLOYE avec IDEMPLOYE) si ce n est pas déjà fait.
+   - Source de données ODBC "petmanager_conn", utilisateur "petmanager", mot de passe "0000" :
+     ce sont les valeurs de connection.cpp (à modifier si besoin).
+
+2) Qt
+   - Ouvrir PetManager_Employes.pro dans Qt Creator, Run qmake, puis Build et Run.
+   - Modules utilisés : sql, charts, printsupport, serialport.
+
+3) Arduino (pointage RFID)
+   - Sketch : arduino/PetManager_Pointage/PetManager_Pointage.ino (câblage en commentaire au début).
+   - Bibliothèques à installer : MFRC522 et LiquidCrystal I2C.
+   - Remplir le tableau CARTES avec l'UID de chaque carte et l'ID de l'employé (colonne ID du tableau).
+   - Brancher l'Arduino en USB : le port est détecté tout seul (sinon QSettings PetManager/PetManager, clé arduino/port = "COM3").
+   - Fermer le Moniteur série de l'Arduino IDE quand l'application tourne.
+
+4) Connexion
+   L'application démarre sur l'interface de connexion. Comptes : malek, chahed, elyes, nessma, wissal, iyed
+   (mot de passe par défaut : 0000). « Mot de passe oublié » envoie un code par SMS (Twilio) vers +21625625744 ;
+   sans identifiants Twilio (variables TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM), le code s'affiche à l'écran (mode simulation).
+
+5) Export PDF
+   Le bouton PDF exporte uniquement les pointages (entrées / sorties) d'AUJOURD'HUI.
+
+RFID (un seul composant : RC522) : la carte envoie son UID ; la table CARTE_RFID relie l'UID à l'employé.
+Une carte inconnue ouvre une boîte de dialogue : entrer l'ID de l'employé, l'association est enregistrée.
+Câblage UNO : SDA(SS)=D10, SCK=D13, MOSI=D11, MISO=D12, RST=D9, 3.3V, GND (MOSI = D11, pas D12).
+Bouton « Carte RFID » (page Employés) : sélectionner un employé, cliquer, puis présenter la carte : l'UID est enregistré dans CARTE_RFID.
