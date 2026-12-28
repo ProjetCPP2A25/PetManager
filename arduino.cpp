@@ -30,6 +30,25 @@ int Arduino::connect_arduino()
             }
         }
     }
+
+    /* Carte clone (puce CH340) : son identifiant USB n'est pas celui de
+     * l'Uno officiel, et Windows lui attribue un numero de COM different
+     * a chaque branchement. La boucle ci-dessus ne la retient donc pas.
+     * On se rabat sur le premier port serie qui soit un vrai peripherique
+     * USB : les ports virtuels (Bluetooth, modems) n'ont pas
+     * d'identifiant de fabricant et sont ainsi ecartes. */
+    if (!arduino_is_available) {
+        foreach (const QSerialPortInfo &info, QSerialPortInfo::availablePorts()) {
+            if (info.hasVendorIdentifier()) {
+                arduino_is_available = true;
+                arduino_port_name = info.portName();
+                qDebug() << "carte non officielle, port retenu :" << arduino_port_name
+                         << "| fabricant :" << info.vendorIdentifier();
+                break;
+            }
+        }
+    }
+
     qDebug() << "arduino_port_name is :" << arduino_port_name;
 
     if (arduino_is_available) {
