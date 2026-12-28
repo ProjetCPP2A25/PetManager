@@ -29,6 +29,7 @@ public:
     static QList<Pointage> obtenirDuJour(const QDate &jour);
 
     // ---- Cartes RFID (table CARTE_RFID : UID de la carte -> employé) ----
+    static bool employeAUneCarte(int idEmploye);
     static int employeParUid(const QString &uid);                  // 0 si la carte est inconnue
     static bool associerCarte(const QString &uid, int idEmploye);
     static QString nomEmploye(int idEmploye);                      // "Prénom Nom"
@@ -36,6 +37,8 @@ public:
     // Bouton « Carte RFID » de la page Employés : la PROCHAINE carte lue est associée à cet employé
     static void attendreCarte(int idEmploye);
     static bool associationEnAttente();
+    static bool associationTerminee();
+    static bool associationReussie();
     static void annulerAttente();
     static QString dernierMessage();
 

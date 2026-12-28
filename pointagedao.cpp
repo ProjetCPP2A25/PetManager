@@ -12,6 +12,10 @@ namespace {
 const char *FORMAT_DATE_HEURE = "yyyy-MM-dd HH:mm:ss";
 int s_attente = 0;            // employé qui attend l'association d'une carte (0 = aucun)
 QString s_dernierMessage;
+bool s_associationTerminee = false;
+bool s_associationReussie = false;
+QString s_uidAssocie;
+QDateTime s_heureAssociation;
 }
 
 bool PointageDAO::employeExiste(int idEmploye)
@@ -80,6 +84,14 @@ QList<Pointage> PointageDAO::obtenirDuJour(const QDate &jour)
 }
 
 // ---------------------------------------------------------------- Cartes RFID
+bool PointageDAO::employeAUneCarte(int idEmploye)
+{
+    QSqlQuery q;
+    q.prepare("SELECT COUNT(*) FROM carte_rfid WHERE id_employe = :id");
+    q.bindValue(":id", idEmploye);
+    return q.exec() && q.next() && q.value(0).toInt() > 0;
+}
+
 int PointageDAO::employeParUid(const QString &uid)
 {
     QSqlQuery q;
@@ -125,16 +137,31 @@ QString PointageDAO::traiterCarte(const QString &uidBrut, QWidget *parent)
     if (s_attente > 0) {
         const int idCible = s_attente;
         s_attente = 0;
-        QSqlQuery sup;
-        sup.prepare("DELETE FROM carte_rfid WHERE uid = :uid");   // une carte ne désigne qu'un employé
-        sup.bindValue(":uid", uid);
-        sup.exec();
-        occupe = false;
-        if (!associerCarte(uid, idCible))
+        s_associationTerminee = true;
+
+        const int idProprietaire = employeParUid(uid);
+        if (idProprietaire > 0) {
+            s_associationReussie = false;
+            s_dernierMessage = QString("Cette carte est déjà associée à %1.")
+                                   .arg(nomEmploye(idProprietaire));
+        } else if (!associerCarte(uid, idCible)) {
+            s_associationReussie = false;
             s_dernierMessage = "Association impossible (erreur de base de données).";
-        else
+        } else {
+            s_associationReussie = true;
+            s_uidAssocie = uid;
+            s_heureAssociation = QDateTime::currentDateTime();
             s_dernierMessage = QString("Carte %1 associée à %2.").arg(uid, nomEmploye(idCible));
+        }
+        occupe = false;
         return s_dernierMessage;
+    }
+
+    // Évite qu'une carte restée sur le lecteur soit immédiatement comptée comme entrée.
+    if (uid == s_uidAssocie && s_heureAssociation.isValid()
+        && s_heureAssociation.msecsTo(QDateTime::currentDateTime()) < 3000) {
+        occupe = false;
+        return QString();
     }
 
     int id = employeParUid(uid);
@@ -163,7 +190,26 @@ QString PointageDAO::traiterCarte(const QString &uidBrut, QWidget *parent)
     return QString("Pointage : %1 - %2").arg(nomEmploye(id), type == "ENTREE" ? "entrée" : "sortie");
 }
 
-void PointageDAO::attendreCarte(int idEmploye) { s_attente = idEmploye; s_dernierMessage.clear(); }
+void PointageDAO::attendreCarte(int idEmploye)
+{
+    s_attente = idEmploye;
+    s_associationTerminee = false;
+    s_associationReussie = false;
+    s_dernierMessage.clear();
+}
+
 bool PointageDAO::associationEnAttente() { return s_attente > 0; }
-void PointageDAO::annulerAttente() { s_attente = 0; }
+bool PointageDAO::associationTerminee() { return s_associationTerminee; }
+bool PointageDAO::associationReussie() { return s_associationReussie; }
+
+void PointageDAO::annulerAttente()
+{
+    if (s_attente == 0)
+        return;
+    s_attente = 0;
+    s_associationTerminee = false;
+    s_associationReussie = false;
+    s_dernierMessage.clear();
+}
+
 QString PointageDAO::dernierMessage() { return s_dernierMessage; }
