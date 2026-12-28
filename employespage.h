@@ -24,6 +24,8 @@ namespace Ui { class EmployesPage; }
 QT_END_NAMESPACE
 
 class ArduinoPointage;
+class QCloseEvent;
+class QMessageBox;
 
 // Page "Gestion des employés" (intégrée dans la fenêtre principale)
 class EmployesPage : public QMainWindow {
@@ -77,8 +79,12 @@ private:
     void chargerFormulaire(const Employe &emp);
     void viderFormulaire();
     void mettreAJourStatistiques();
+    void mettreAJourBoutonCarte();
+    void annulerAssociation();
+    void closeEvent(QCloseEvent *event) override;
 
     ArduinoPointage *m_arduino = nullptr;   // pointage RFID (Arduino)
+    QMessageBox *m_associationDialog = nullptr;
     QList<Employe> m_employes;
     int m_currentId;
     bool m_isEditing;

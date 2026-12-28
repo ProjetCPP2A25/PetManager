@@ -16,6 +16,7 @@
 #include <QLayout>
 #include <QRandomGenerator>
 #include <QMessageBox>
+#include <QCloseEvent>
 
 EmployesPage::EmployesPage(QWidget *parent)
     : QMainWindow(parent)
@@ -69,6 +70,11 @@ EmployesPage::EmployesPage(QWidget *parent)
 
     // Pointage RFID : l'Arduino envoie les passages de carte, ils sont enregistrés dans la base
     m_arduino = new ArduinoPointage(this);
+    connect(m_arduino, &ArduinoPointage::connectedChanged, this, [this](bool connecte) {
+        if (!connecte && m_associationDialog)
+            annulerAssociation();
+    });
+    ui->btnAssocierCarte->hide();
 
     // Charger les données
     chargerTableau();
@@ -77,6 +83,12 @@ EmployesPage::EmployesPage(QWidget *parent)
 
 EmployesPage::~EmployesPage() {
     delete ui;
+}
+
+void EmployesPage::closeEvent(QCloseEvent *event)
+{
+    annulerAssociation();
+    QMainWindow::closeEvent(event);
 }
 
 // --- NAVIGATION GLOBALE (Placeholders pour l'intégration SmartMarket) ---
@@ -156,9 +168,28 @@ void EmployesPage::viderFormulaire() {
     ui->spnSalaire->setEnabled(false);
     ui->dateEmbauche->setEnabled(false);
     ui->cmbStatut->setEnabled(false);
+    mettreAJourBoutonCarte();
+}
+
+void EmployesPage::mettreAJourBoutonCarte()
+{
+    const bool visible = m_currentId > 0 && !PointageDAO::employeAUneCarte(m_currentId);
+    ui->btnAssocierCarte->setVisible(visible && m_associationDialog == nullptr);
+}
+
+void EmployesPage::annulerAssociation()
+{
+    if (PointageDAO::associationEnAttente())
+        PointageDAO::annulerAttente();
+    if (m_associationDialog)
+        m_associationDialog->reject();
+    mettreAJourBoutonCarte();
 }
 
 void EmployesPage::on_tblEmployes_itemSelectionChanged() {
+    if (PointageDAO::associationEnAttente())
+        annulerAssociation();
+
     QList<QTableWidgetItem*> selected = ui->tblEmployes->selectedItems();
     if (selected.isEmpty()) {
         viderFormulaire();
@@ -180,6 +211,7 @@ void EmployesPage::on_tblEmployes_itemSelectionChanged() {
     ui->spnSalaire->setEnabled(false);
     ui->dateEmbauche->setEnabled(false);
     ui->cmbStatut->setEnabled(false);
+    mettreAJourBoutonCarte();
 }
 
 void EmployesPage::on_btnAjouter_clicked() {
@@ -542,29 +574,71 @@ void EmployesPage::on_btnAssocierCarte_clicked() {
         return;
     }
 
-    PointageDAO::attendreCarte(m_currentId);
+    if (!m_arduino || !m_arduino->estConnecte()) {
+        QMessageBox::critical(this, "Carte RFID",
+                              "Aucun lecteur Arduino connecté. Branchez le lecteur puis réessayez.");
+        return;
+    }
+
+    if (PointageDAO::employeAUneCarte(m_currentId)) {
+        mettreAJourBoutonCarte();
+        QMessageBox::information(this, "Carte RFID", "Cet employé possède déjà une carte RFID.");
+        return;
+    }
+
+    const int idCible = m_currentId;
+    PointageDAO::attendreCarte(idCible);
 
     QMessageBox boite(this);
+    m_associationDialog = &boite;
+    mettreAJourBoutonCarte();
     boite.setWindowTitle("Carte RFID");
     boite.setIcon(QMessageBox::Information);
-    boite.setText("Présentez la carte de « " + PointageDAO::nomEmploye(m_currentId)
+    boite.setText("Présentez la carte de « " + PointageDAO::nomEmploye(idCible)
                   + " » devant le lecteur RC522…");
     boite.setStandardButtons(QMessageBox::Cancel);
+
+    bool deconnecte = false;
+    const QMetaObject::Connection connexionArduino = connect(
+        m_arduino, &ArduinoPointage::connectedChanged, &boite,
+        [&boite, &deconnecte](bool connecte) {
+            if (!connecte) {
+                deconnecte = true;
+                boite.reject();
+            }
+        });
 
     // la boîte se ferme dès que l'Arduino a envoyé l'UID (1 minute maximum)
     QTimer surveillance;
     QObject::connect(&surveillance, &QTimer::timeout, &boite, [&boite]() {
-        if (!PointageDAO::associationEnAttente())
+        if (PointageDAO::associationTerminee())
             boite.accept();
     });
     surveillance.start(200);
     QTimer::singleShot(60000, &boite, &QDialog::reject);
 
     boite.exec();
-    const bool fait = !PointageDAO::associationEnAttente();
-    PointageDAO::annulerAttente();
+    disconnect(connexionArduino);
+    m_associationDialog = nullptr;
 
-    QMessageBox::information(this, "Carte RFID",
-                             fait ? PointageDAO::dernierMessage()
-                                  : QString("Association annulée : aucune carte n'a été lue."));
+    const bool terminee = PointageDAO::associationTerminee();
+    const bool reussie = PointageDAO::associationReussie();
+    const QString message = PointageDAO::dernierMessage();
+    if (PointageDAO::associationEnAttente())
+        PointageDAO::annulerAttente();
+
+    mettreAJourBoutonCarte();
+    if (reussie) {
+        QMessageBox::information(this, "Carte RFID", message);
+        mettreAJourBoutonCarte();
+    } else if (terminee) {
+        QMessageBox::warning(this, "Carte RFID", message);
+    } else if (deconnecte) {
+        QMessageBox::critical(this, "Carte RFID",
+                              "Le lecteur Arduino s'est déconnecté. Aucune association n'a été enregistrée.");
+    } else {
+        QMessageBox::information(this, "Carte RFID",
+                                 QString("Association annulée : aucune carte n'a été lue pour l'employé %1.")
+                                     .arg(idCible));
+    }
 }
