@@ -60,6 +60,7 @@ void ArduinoPointage::tenterConnexion()
     if (m_port->open(QIODevice::ReadOnly)) {
         m_tampon.clear();
         qDebug() << "Arduino connecté sur" << nomPort;
+        emit connectedChanged(true);
     }
 }
 
@@ -67,6 +68,7 @@ void ArduinoPointage::surErreur()
 {
     if (m_port->isOpen())
         m_port->close();           // le timer retentera la connexion
+    emit connectedChanged(false);
 }
 
 void ArduinoPointage::lireDonnees()
@@ -107,3 +109,12 @@ void ArduinoPointage::surErreur() {}
 void ArduinoPointage::traiterLigne(const QString &) {}
 
 #endif
+
+bool ArduinoPointage::estConnecte() const
+{
+#ifdef HAS_SERIALPORT
+    return m_port && m_port->isOpen();
+#else
+    return false;
+#endif
+}

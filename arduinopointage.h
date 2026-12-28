@@ -15,9 +15,11 @@ class ArduinoPointage : public QObject
     Q_OBJECT
 public:
     explicit ArduinoPointage(QObject *parent = nullptr);
+    bool estConnecte() const;
 
 signals:
     void message(const QString &texte);                             // résultat du pointage (pour l'affichage)
+    void connectedChanged(bool connecte);
 
 private slots:
     void tenterConnexion();
