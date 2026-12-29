@@ -51,6 +51,7 @@
 #include <cmath>
 
 // --- Includes module Commandes ---
+#include <QCompleter>
 #include <QDateEdit>
 #include <QDir>
 #include <QFont>
@@ -89,6 +90,9 @@
 #include <QTextDocument>
 #include <QTextEdit>
 #include <QToolButton>
+#include <QDateTime>
+#include <QDebug>
+#include <QRegularExpression>
 
 
 
@@ -98,7 +102,9 @@ static QString raccourcir(const QString &texte, int max)
     return texte.length() <= max ? texte : texte.left(max - 1) + "…";
 }
 
+static const int PAGE_RENDEZVOUS = 2;
 static const int PAGE_STOCK = 3;
+static const int PAGE_COMMANDES = 4;
 static const int PAGE_ALERTES = 8;
 
 // Colonnes du modèle renvoyé par Produit::afficher()
@@ -162,20 +168,22 @@ public:
     }
 };
 
-/* Colonne « Actions » : icône crayon (modifier) et icône poubelle (supprimer), cliquables */
+/* Colonne « Actions » : crayon (modifier), poubelle (supprimer) et PDF (exporter),
+ * cliquables directement sur la ligne, sans ouvrir les détails au préalable. */
 class ActionsCommandeDelegate : public QStyledItemDelegate
 {
 public:
-    std::function<void(int ligne, int action)> surAction;   // action : 0 = crayon, 1 = poubelle
+    std::function<void(int ligne, int action)> surAction;   // 0 = crayon, 1 = poubelle, 2 = PDF
     using QStyledItemDelegate::QStyledItemDelegate;
 
     static constexpr int TAILLE = 22;
     static constexpr int ESPACE = 14;
+    static constexpr int NB_ICONES = 3;
 
     // Zone de l'icône i, centrée dans la cellule (dessin et clic utilisent la même zone)
     static QRect zone(const QRect &cellule, int i)
     {
-        const int total = 2 * TAILLE + ESPACE;
+        const int total = NB_ICONES * TAILLE + (NB_ICONES - 1) * ESPACE;
         const int x0 = cellule.left() + (cellule.width() - total) / 2;
         return QRect(x0 + i * (TAILLE + ESPACE),
                      cellule.top() + (cellule.height() - TAILLE) / 2, TAILLE, TAILLE);
@@ -188,11 +196,12 @@ public:
         o.text.clear();
         QApplication::style()->drawControl(QStyle::CE_ItemViewItem, &o, p, o.widget);
 
-        static const QPixmap icones[2] = {QPixmap(":/icones/pen.png"),
-                                          QPixmap(":/icones/delete.png")};
+        static const QPixmap icones[NB_ICONES] = {QPixmap(":/icones/pen.png"),
+                                                  QPixmap(":/icones/delete.png"),
+                                                  QPixmap(":/icones/pdf.png")};
         p->save();
         p->setRenderHint(QPainter::SmoothPixmapTransform);
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < NB_ICONES; ++i)
             p->drawPixmap(zone(opt.rect, i), icones[i]);
         p->restore();
     }
@@ -202,7 +211,7 @@ public:
     {
         if (e->type() == QEvent::MouseButtonRelease) {
             const auto *me = static_cast<QMouseEvent *>(e);
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < NB_ICONES; ++i) {
                 if (zone(opt.rect, i).adjusted(-4, -4, 4, 4).contains(me->pos())) {
                     if (surAction)
                         surAction(idx.row(), i);
@@ -324,6 +333,16 @@ GPetManager::GPetManager(QWidget *parent)
 {
     ui->setupUi(this);
 
+
+    // ===================== ARDUINO (atelier 4) =====================
+    int ret = A.connect_arduino();       // lancer la connexion a l'Arduino
+    switch (ret) {
+    case 0:  qDebug() << "arduino is available and connected to :" << A.getarduino_port_name(); break;
+    case 1:  qDebug() << "arduino is available but not connected to :" << A.getarduino_port_name(); break;
+    case -1: qDebug() << "arduino is not available"; break;
+    }
+    // le slot lireArduino() est lance a chaque reception de donnees de l'Arduino
+    QObject::connect(A.getserial(), SIGNAL(readyRead()), this, SLOT(lireArduino()));
     // ---------------- MODULE STOCK : initialisation ----------------
     timerToast = new QTimer(this);
     timerToast->setSingleShot(true);
@@ -561,6 +580,20 @@ void GPetManager::changerPage(int index)
     ui->lblTitre->setText(titres[index]);
     // La page des alertes fait partie du module Stock
     boutonsNav[index == PAGE_ALERTES ? PAGE_STOCK : index]->setChecked(true);
+
+    /* Arduino : l'écran suit la page ouverte, et n'affiche jamais le menu d'un
+     * module que l'utilisateur n'a pas devant les yeux.
+     *   page Commandes          -> le total des commandes livrées
+     *   page Stock et ses alertes -> on rend la main au module Stock (menu A / B)
+     *   toute autre page        -> veille */
+    if (index == PAGE_COMMANDES)
+        majArduinoCommandes();
+    else if (index == PAGE_STOCK || index == PAGE_ALERTES)
+        envoyerArduino("CMD;STK");
+    else
+        envoyerArduino("CMD;OFF");
+
+    armerArduinoRdv();      // carte Rendez-vous : le bouton suit la page lui aussi
 }
 
 // =====================================================================
@@ -1815,11 +1848,12 @@ void GPetManager::on_btnExcelSuggestionsStock_clicked()
 }
 
 // =====================================================================
+// =====================================================================
 // === MODULE ANIMAUX ==================================================
 // =====================================================================
 // 💡 Module Animaux
 
-static const char *STATUT_OK_ANIMAL = "En bonne santé";
+static const char *STATUT_OK_ANIMAL = "En bonne sant\u00e9";
 
 // âge en mois (jamais négatif)
 static int ageMoisAnimal(const QDate &d)
@@ -1891,6 +1925,7 @@ QWidget *GPetManager::wrapAnimal(QWidget *w, Qt::Alignment al)
     return c;
 }
 
+
 // ============================================================ READ depuis Oracle
 void GPetManager::chargerAnimaux()
 {
@@ -1898,7 +1933,6 @@ void GPetManager::chargerAnimaux()
     if (m_animals.isEmpty() && !Animal::derniereErreur().isEmpty()
         && QSqlDatabase::database().isOpen())
         QMessageBox::warning(this, "Lecture des animaux", Animal::derniereErreur());
-    remplirParents(m_editId);              // les listes Père / Mère suivent la base
 }
 
 // ============================================================ construction de la page Animaux
@@ -1921,7 +1955,6 @@ void GPetManager::configurerPageAnimaux()
     }
 
     applyStyleAnimaux();
-    remplirParents();
     refreshTable();
     updateDashboard();
     if (!m_animals.isEmpty()) {
@@ -1932,6 +1965,7 @@ void GPetManager::configurerPageAnimaux()
     }
 }
 
+
 QWidget *GPetManager::buildAIAskWidget()
 {
     auto *box = new QFrame;
@@ -1940,23 +1974,26 @@ QWidget *GPetManager::buildAIAskWidget()
     lay->setContentsMargins(14, 10, 14, 10);
     lay->setSpacing(8);
     auto *top = new QHBoxLayout;
-    auto *lblIcon = new QLabel("✨  <b>PetAI Ask</b> - Assistant Interactif");
+    auto *lblIcon = new QLabel("\u2728  <b>PetAI Ask</b> - Assistant Interactif");
     lblIcon->setStyleSheet("font-size: 13px; color: #1F5F54;");
     top->addWidget(lblIcon);
     top->addStretch();
     m_aiInput = new QLineEdit;
-    m_aiInput->setPlaceholderText("\U0001F4A1 Posez une question (ex: 'Qui est sous surveillance ?', 'Poids moyen des chiens ?')...");
+    m_aiInput->setPlaceholderText("\U0001F4A1 Posez une question (ex: 'Qui est sous surveillance ?', 'Quels chiens ont un vaccin \u00e0 renouveler ?')...");
     m_aiInput->setMinimumHeight(36);
     auto *btnAsk = new QPushButton("Demander");
     btnAsk->setObjectName("primary");
     btnAsk->setFixedHeight(36);
     btnAsk->setCursor(Qt::PointingHandCursor);
+    m_aiBtn = btnAsk;
     auto *inputLay = new QHBoxLayout;
     inputLay->addWidget(m_aiInput, 1);
     inputLay->addWidget(btnAsk);
-    m_aiResponseLbl = new QLabel("\U0001F4AC Posez une question à l'IA pour obtenir une analyse en temps réel sur la base de données.");
+    m_aiResponseLbl = new QLabel("\U0001F4AC Posez une question \u00e0 l'IA pour obtenir une analyse en temps r\u00e9el sur la base de donn\u00e9es.");
     m_aiResponseLbl->setStyleSheet("color: #4A5A5A; font-size: 12px; font-style: italic;");
     m_aiResponseLbl->setWordWrap(true);
+    m_aiResponseLbl->setTextFormat(Qt::RichText);
+    m_aiResponseLbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
     lay->addLayout(top);
     lay->addLayout(inputLay);
     lay->addWidget(m_aiResponseLbl);
@@ -1965,37 +2002,32 @@ QWidget *GPetManager::buildAIAskWidget()
     return box;
 }
 
+// PetAI Ask : la logique (prompt, appel API Gemini, moteur local de secours) est dans Animal (animal.cpp)
 void GPetManager::traiterQuestionIA()
 {
-    QString query = m_aiInput->text().trimmed().toLower();
-    if (query.isEmpty()) return;
-    if (query.contains("surveillance") || query.contains("malade") || query.contains("alerte")) {
-        QStringList res;
-        for (const auto &a : std::as_const(m_animals)) {
-            if (a.statut != "En bonne santé") res.append(QString("<b>%1</b> (%2)").arg(a.nom, a.espece));
-        }
-        if (res.isEmpty()) m_aiResponseLbl->setText("\U0001F916 <b>PetAI</b> : Tous les animaux sont actuellement en bonne santé !");
-        else m_aiResponseLbl->setText("\U0001F916 <b>PetAI</b> : Animal(aux) nécessitant un suivi : " + res.join(", "));
-    }
-    else if (query.contains("poids") || query.contains("moyenne")) {
-        double sum = 0;
-        for (const auto &a : std::as_const(m_animals)) sum += a.poids;
-        double avg = m_animals.isEmpty() ? 0 : sum / m_animals.size();
-        m_aiResponseLbl->setText(QString("\U0001F916 <b>PetAI</b> : Le poids moyen de l'ensemble du cheptel est de <b>%1 kg</b>.").arg(avg, 0, 'f', 1));
-    }
-    else if (query.contains("âgé") || query.contains("doyen") || query.contains("plus grand")) {
-        if (m_animals.isEmpty()) return;
-        Animal doyen = m_animals[0];
-        for (const auto &a : std::as_const(m_animals)) {
-            if (a.naissance < doyen.naissance) doyen = a;
-        }
-        m_aiResponseLbl->setText(QString("\U0001F916 <b>PetAI</b> : L'animal le plus âgé est <b>%1</b> (%2, né le %3).")
-                                 .arg(doyen.nom, doyen.espece, doyen.naissance.toString("dd/MM/yyyy")));
-    }
+    const QString question = m_aiInput->text().trimmed();
+    if (question.isEmpty() || !m_aiInput->isEnabled()) return;
+
+    // pendant l'appel réseau : on bloque la saisie pour éviter un second envoi
+    m_aiInput->setEnabled(false);
+    if (m_aiBtn) m_aiBtn->setEnabled(false);
+    m_aiResponseLbl->setText("\u23F3 <b>PetAI</b> r\u00e9fl\u00e9chit...");
+
+    const Animal::ReponseIA r = Animal::questionnerIA(question, m_animals);
+
+    QString html = "\U0001F916 <b>PetAI</b> : " + r.texte;
+    if (r.viaIA)
+        html += "<br><span style='color:#2A8C86; font-size:11px;'>IA Gemini</span>";
     else {
-        m_aiResponseLbl->setText(QString("\U0001F916 <b>PetAI</b> : Analyse de la requête '%1' terminée. %2 animal(aux) actuellement enregistrés.")
-                                 .arg(m_aiInput->text(), QString::number(m_animals.size())));
+        html += "<br><span style='color:#8A6D3B; font-size:11px;'>moteur local";
+        if (!r.avertissement.isEmpty()) html += " \u2014 " + r.avertissement.toHtmlEscaped();
+        html += "</span>";
     }
+    m_aiResponseLbl->setText(html);
+
+    m_aiInput->setEnabled(true);
+    if (m_aiBtn) m_aiBtn->setEnabled(true);
+    m_aiInput->setFocus();
 }
 
 // ============================================================ STATISTIQUES : cartes KPI
@@ -2038,7 +2070,7 @@ QWidget *GPetManager::buildStatsPanel()
     auto *head = new QHBoxLayout;
     auto *title = new QLabel("\U0001F4CA  Tableau de bord statistique");
     title->setObjectName("sectionTitle");
-    auto *btnPdf = new QPushButton("⬇  Exporter le rapport PDF");
+    auto *btnPdf = new QPushButton("\u2B07  Exporter le rapport PDF");
     btnPdf->setObjectName("secondary");
     btnPdf->setCursor(Qt::PointingHandCursor);
     head->addWidget(title);
@@ -2048,9 +2080,9 @@ QWidget *GPetManager::buildStatsPanel()
 
     // ---- 4 cartes KPI (certaines sont cliquables : elles ouvrent la liste filtrée)
     auto *k1 = buildKpiCard("TOTAL ANIMAUX", "\U0001F43E", "#2F7F73", m_kpiTotal, m_kpiTotalSub);
-    auto *k2 = buildKpiCard("ÂGE MOYEN", "\U0001F382", "#2563EB", m_kpiAge, m_kpiAgeSub);
-    auto *k3 = buildKpiCard("SOUS SURVEILLANCE", "⚠", "#C0392B", m_kpiAlert, m_kpiAlertSub);
-    auto *k4 = buildKpiCard("FEMELLES / MÂLES", "⚥", "#9333EA", m_kpiSex, m_kpiSexSub);
+    auto *k2 = buildKpiCard("\u00c2GE MOYEN", "\U0001F382", "#2563EB", m_kpiAge, m_kpiAgeSub);
+    auto *k3 = buildKpiCard("SOUS SURVEILLANCE", "\u26A0", "#C0392B", m_kpiAlert, m_kpiAlertSub);
+    auto *k4 = buildKpiCard("FEMELLES / M\u00c2LES", "\u26A5", "#9333EA", m_kpiSex, m_kpiSexSub);
     k4->setObjectName("kpiStatic");          // carte non cliquable
     k4->setCursor(Qt::ArrowCursor);
     auto *kpis = new QHBoxLayout;
@@ -2082,7 +2114,7 @@ QWidget *GPetManager::buildStatsPanel()
     cl->setContentsMargins(18, 14, 18, 12);
     cl->setSpacing(8);
     auto *ch = new QHBoxLayout;
-    m_chartTitle = new QLabel("Répartition par espèce");
+    m_chartTitle = new QLabel("R\u00e9partition par esp\u00e8ce");
     m_chartTitle->setObjectName("cardTitle");
     auto *segCircle = new QPushButton("Cercle");
     auto *segCurve = new QPushButton("Courbe");
@@ -2107,10 +2139,12 @@ QWidget *GPetManager::buildStatsPanel()
     m_chartStack->addWidget(m_donut);
     m_chartStack->addWidget(m_line);
     cl->addWidget(m_chartStack, 1);
-    connect(grp, &QButtonGroup::idClicked, this, [this](int id) {
+    auto choisirGraphique = [this](int id) {
         m_chartStack->setCurrentIndex(id);
-        m_chartTitle->setText(id == 0 ? "Répartition par espèce" : "Naissances par année");
-    });
+        m_chartTitle->setText(id == 0 ? "R\u00e9partition par esp\u00e8ce" : "Naissances par ann\u00e9e");
+    };
+    connect(segCircle, &QPushButton::clicked, this, [=] { choisirGraphique(0); });
+    connect(segCurve,  &QPushButton::clicked, this, [=] { choisirGraphique(1); });
     connect(m_donut, &DonutChart::sliceClicked, this, &GPetManager::filtrerParEspece);
 
     auto *gaugeCard = new QFrame;
@@ -2118,7 +2152,7 @@ QWidget *GPetManager::buildStatsPanel()
     auto *gl = new QVBoxLayout(gaugeCard);
     gl->setContentsMargins(18, 14, 18, 14);
     gl->setSpacing(6);
-    auto *gt = new QLabel("Score de santé du cheptel");
+    auto *gt = new QLabel("Score de sant\u00e9 du cheptel");
     gt->setObjectName("cardTitle");
     m_gauge = new GaugeWidget;
     m_gaugeCaption = new QLabel;
@@ -2205,7 +2239,7 @@ QVector<Insight> GPetManager::buildInsights() const
     int bestN = 0;
     for (auto it = cnt.constBegin(); it != cnt.constEnd(); ++it)
         if (it.value() > bestN) { bestN = it.value(); best = it.key(); }
-    add("info", QString("Espèce dominante : <b>%1</b>, soit %2 animal(aux) sur %3 (%4&nbsp;%).")
+    add("info", QString("Esp\u00e8ce dominante : <b>%1</b>, soit %2 animal(aux) sur %3 (%4&nbsp;%).")
                     .arg(plural(best, 2)).arg(bestN).arg(total).arg(qRound(100.0 * bestN / total)));
 
     // 2) doyen / plus jeune
@@ -2221,7 +2255,7 @@ QVector<Insight> GPetManager::buildInsights() const
 
     // 3) poids le plus élevé
     const Animal &heavy = m_animals[iHeavy];
-    add("info", QString("Poids le plus élevé : <b>%1</b> (%2 kg) &middot; moyenne générale : %3 kg.")
+    add("info", QString("Poids le plus \u00e9lev\u00e9 : <b>%1</b> (%2 kg) &middot; moyenne g\u00e9n\u00e9rale : %3 kg.")
                     .arg(heavy.nom.toHtmlEscaped()).arg(heavy.poids, 0, 'f', 1).arg(totalW / total, 0, 'f', 1));
 
     // 4) écarts de poids par rapport à la moyenne de l'espèce (+25 %)
@@ -2232,8 +2266,8 @@ QVector<Insight> GPetManager::buildInsights() const
         const double avg = sumW.value(a.espece) / n;
         if (avg > 0 && a.poids > avg * 1.25) {
             ++flagged;
-            add("warn", QString("Écart de poids notable : <b>%1</b> pèse %2 kg, soit +%3&nbsp;%"
-                                " par rapport à la moyenne des %4 (%5 kg).")
+            add("warn", QString("\u00c9cart de poids notable : <b>%1</b> p\u00e8se %2 kg, soit +%3&nbsp;%"
+                                " par rapport \u00e0 la moyenne des %4 (%5 kg).")
                             .arg(a.nom.toHtmlEscaped()).arg(a.poids, 0, 'f', 1)
                             .arg(qRound((a.poids / avg - 1.0) * 100.0))
                             .arg(plural(a.espece, 2)).arg(avg, 0, 'f', 1));
@@ -2245,14 +2279,14 @@ QVector<Insight> GPetManager::buildInsights() const
         add("warn", QString("%1 animal(aux) sous surveillance : %2.")
                         .arg(surveillance.size()).arg(surveillance.join(", ")));
     else
-        add("ok", "Aucun animal sous surveillance : le cheptel est en bonne santé.");
+        add("ok", "Aucun animal sous surveillance : le cheptel est en bonne sant\u00e9.");
 
     // 6) seniors
     if (seniors > 0)
-        add("warn", QString("%1 animal(aux) ont 7 ans ou plus : un bilan gériatrique est recommandé.").arg(seniors));
+        add("warn", QString("%1 animal(aux) ont 7 ans ou plus : un bilan g\u00e9riatrique est recommand\u00e9.").arg(seniors));
 
     // 7) sexe
-    add("info", QString("Répartition par sexe : <b>%1</b> femelle(s) et <b>%2</b> mâle(s).")
+    add("info", QString("R\u00e9partition par sexe : <b>%1</b> femelle(s) et <b>%2</b> m\u00e2le(s).")
                     .arg(femelles).arg(total - femelles));
     return out;
 }
@@ -2285,21 +2319,21 @@ void GPetManager::updateDashboard()
     m_kpiAlert->setStyleSheet(QString("font-size:28px; font-weight:900; color:%1;")
                                   .arg(alertes > 0 ? "#C0392B" : "#2E9E6B"));
     if (total == 0) {
-        m_kpiTotalSub->setText("Aucun animal enregistré");
-        m_kpiAge->setText("—");
+        m_kpiTotalSub->setText("Aucun animal enregistr\u00e9");
+        m_kpiAge->setText("\u2014");
         m_kpiAgeSub->setText("");
         m_kpiAlertSub->setText("");
-        m_kpiSex->setText("—");
+        m_kpiSex->setText("\u2014");
         m_kpiSexSub->setText("");
     } else {
-        m_kpiTotalSub->setText(QString("Poids moyen : %1 kg · cliquer pour tout voir").arg(sumW / total, 0, 'f', 1));
+        m_kpiTotalSub->setText(QString("Poids moyen : %1 kg \u00b7 cliquer pour tout voir").arg(sumW / total, 0, 'f', 1));
         m_kpiAge->setText(QString::number(sumMonths / 12.0 / total, 'f', 1) + " ans");
-        m_kpiAgeSub->setText(QString("Doyen : %1 (%2) · cliquer pour l'ouvrir")
+        m_kpiAgeSub->setText(QString("Doyen : %1 (%2) \u00b7 cliquer pour l'ouvrir")
                                  .arg(m_animals[iOld].nom, ageText(m_animals[iOld].naissance)));
         m_kpiAlertSub->setText(alertes > 0
-                                   ? QString::number(qRound(100.0 * alertes / total)) + " % du cheptel · cliquer pour filtrer"
+                                   ? QString::number(qRound(100.0 * alertes / total)) + " % du cheptel \u00b7 cliquer pour filtrer"
                                    : "Tout va bien");
-        m_kpiSex->setText(QString("%1 ♀ · %2 ♂").arg(femelles).arg(total - femelles));
+        m_kpiSex->setText(QString("%1 \u2640 \u00b7 %2 \u2642").arg(femelles).arg(total - femelles));
         m_kpiSexSub->setText(QString::number(qRound(100.0 * femelles / total)) + " % de femelles");
     }
 
@@ -2323,10 +2357,10 @@ void GPetManager::updateDashboard()
     // ---- jauge : score de santé = % d'animaux en bonne santé
     if (total == 0) {
         m_gauge->setValue(0, false);
-        m_gaugeCaption->setText("Aucune donnée");
+        m_gaugeCaption->setText("Aucune donn\u00e9e");
     } else {
         m_gauge->setValue(qRound(100.0 * (total - alertes) / total), true);
-        m_gaugeCaption->setText(QString("%1 sur %2 en bonne santé").arg(total - alertes).arg(total));
+        m_gaugeCaption->setText(QString("%1 sur %2 en bonne sant\u00e9").arg(total - alertes).arg(total));
     }
 
     // ---- analyses intelligentes
@@ -2356,7 +2390,7 @@ void GPetManager::filtrerParEspece(const QString &espece)
     m_filterEspece->setCurrentIndex(idx >= 0 ? idx : 0);   // déclenche applyFilter()
     applyFilter();
     showPage(0);
-    statusBar()->showMessage("Liste filtrée : " + espece, 4000);
+    statusBar()->showMessage("Liste filtr\u00e9e : " + espece, 4000);
 }
 
 void GPetManager::filtrerParStatut(int index)
@@ -2370,15 +2404,15 @@ void GPetManager::filtrerParStatut(int index)
     m_filterStatut->setCurrentIndex(index);                // déclenche applyFilter()
     applyFilter();
     showPage(0);
-    statusBar()->showMessage(index == 2 ? "Liste filtrée : animaux sous surveillance"
-                                        : "Filtres réinitialisés", 4000);
+    statusBar()->showMessage(index == 2 ? "Liste filtr\u00e9e : animaux sous surveillance"
+                                        : "Filtres r\u00e9initialis\u00e9s", 4000);
 }
 
 // ============================================================ STATISTIQUES : export du rapport PDF
 void GPetManager::exporterRapportPdf()
 {
     if (m_animals.isEmpty()) {
-        QMessageBox::information(this, "Rapport", "Ajoutez au moins un animal pour générer un rapport.");
+        QMessageBox::information(this, "Rapport", "Ajoutez au moins un animal pour g\u00e9n\u00e9rer un rapport.");
         return;
     }
     const QString def = QDir::homePath() + "/rapport_animaux_"
@@ -2390,7 +2424,7 @@ void GPetManager::exporterRapportPdf()
     const int total = m_animals.size();
     int alertes = 0, femelles = 0;
     double sumW = 0;
-    for (const Animal &a : std::as_const(m_animals)) {
+    for (const Animal &a : m_animals) {
         if (!estEnBonneSante(a)) ++alertes;
         if (a.sexe == "Femelle") ++femelles;
         sumW += a.poids;
@@ -2407,19 +2441,19 @@ void GPetManager::exporterRapportPdf()
     QString h;
     h += "<html><body style=\"font-family:'Segoe UI',Arial,sans-serif; color:#243238; font-size:10pt;\">";
     h += "<h1 style='color:#1F5F54; font-size:20pt; margin-bottom:0;'>Pet Manager &mdash; Rapport statistique</h1>";
-    h += "<p style='color:#6A7B80; margin-top:2px;'>Généré le "
+    h += "<p style='color:#6A7B80; margin-top:2px;'>G\u00e9n\u00e9r\u00e9 le "
          + QDateTime::currentDateTime().toString("dd/MM/yyyy 'à' HH:mm") + "</p>";
 
     h += "<table width='100%' cellspacing='6' cellpadding='8'><tr>";
     h += kpi("TOTAL ANIMAUX", QString::number(total), "#2F7F73");
     h += kpi("POIDS MOYEN", QString::number(sumW / total, 'f', 1) + " kg", "#2563EB");
     h += kpi("SOUS SURVEILLANCE", QString::number(alertes), alertes > 0 ? "#C0392B" : "#2E9E6B");
-    h += kpi("SCORE DE SANTÉ", QString::number(score) + " %", score >= 80 ? "#2E9E6B" : score >= 50 ? "#D97706" : "#C0392B");
+    h += kpi("SCORE DE SANT\u00c9", QString::number(score) + " %", score >= 80 ? "#2E9E6B" : score >= 50 ? "#D97706" : "#C0392B");
     h += "</tr></table>";
 
-    h += "<h2 style='color:#1F5F54;'>Répartition par espèce</h2>";
+    h += "<h2 style='color:#1F5F54;'>R\u00e9partition par esp\u00e8ce</h2>";
     h += "<p><img src='donut.png' width='520'></p>";
-    h += "<h2 style='color:#1F5F54;'>Naissances par année</h2>";
+    h += "<h2 style='color:#1F5F54;'>Naissances par ann\u00e9e</h2>";
     h += "<p><img src='line.png' width='520'></p>";
 
     h += "<h2 style='color:#1F5F54;'>Analyses intelligentes</h2><ul>";
@@ -2429,12 +2463,11 @@ void GPetManager::exporterRapportPdf()
     h += "<h2 style='color:#1F5F54;'>Liste des animaux</h2>";
     h += "<table width='100%' cellspacing='0' cellpadding='5'>";
     h += "<tr bgcolor='#2F7F73'>";
-    const QStringList entetes = {"ID", "Nom", "Espèce", "Race", "Sexe", "Âge", "Poids", "Statut"};
-    for (const QString &c : entetes)
+    for (const QString &c : {"ID", "Nom", "Esp\u00e8ce", "Race", "Sexe", "\u00c2ge", "Poids", "Statut"})
         h += "<td><b><font color='white'>" + c + "</font></b></td>";
     h += "</tr>";
     int row = 0;
-    for (const Animal &a : std::as_const(m_animals)) {
+    for (const Animal &a : m_animals) {
         h += QString("<tr bgcolor='%1'>").arg(row++ % 2 ? "#F4FAF9" : "#FFFFFF");
         h += "<td>" + a.id + "</td><td><b>" + a.nom.toHtmlEscaped() + "</b></td><td>" + a.espece + "</td><td>"
              + a.race.toHtmlEscaped() + "</td><td>" + a.sexe + "</td><td>" + ageText(a.naissance) + "</td><td>"
@@ -2456,9 +2489,10 @@ void GPetManager::exporterRapportPdf()
         pdf.setCreator("Pet Manager");
         doc.print(&pdf);
     }                                                      // le fichier est écrit ici
-    statusBar()->showMessage("Rapport exporté : " + path, 6000);
+    statusBar()->showMessage("Rapport export\u00e9 : " + path, 6000);
     QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
+
 
 // ============================================================ navigation entre les pages
 void GPetManager::showPage(int index)
@@ -2491,7 +2525,7 @@ QWidget *GPetManager::buildCenter()
     tabGrp->addButton(m_tabList, 0);
     tabGrp->addButton(m_tabStats, 1);
 
-    auto *btnAdd = new QPushButton("＋ Ajouter un animal");
+    auto *btnAdd = new QPushButton("\uff0b Ajouter un animal");
     btnAdd->setObjectName("primary");
     btnAdd->setFixedHeight(42);
     btnAdd->setCursor(Qt::PointingHandCursor);
@@ -2514,7 +2548,8 @@ QWidget *GPetManager::buildCenter()
     m_pages->addWidget(buildStatsPage());    // 1
     root->addWidget(m_pages, 1);
 
-    connect(tabGrp, &QButtonGroup::idClicked, this, [this](int id) { m_pages->setCurrentIndex(id); });
+    connect(m_tabList,  &QPushButton::clicked, this, [this] { m_pages->setCurrentIndex(0); });
+    connect(m_tabStats, &QPushButton::clicked, this, [this] { m_pages->setCurrentIndex(1); });
     connect(btnAdd, &QPushButton::clicked, this, [this] {
         showPage(0);
         clearForm();
@@ -2545,18 +2580,18 @@ QWidget *GPetManager::buildListPage()
     m_search->setClearButtonEnabled(true);
     m_search->setMinimumHeight(38);
     m_filterEspece = new QComboBox;
-    m_filterEspece->addItems({"Toutes les espèces", "Chien", "Chat", "Lapin"});
+    m_filterEspece->addItems({"Toutes les esp\u00e8ces", "Chien", "Chat", "Lapin"});
     m_filterEspece->setMinimumHeight(38);
     m_filterEspece->setFixedWidth(160);
     m_filterStatut = new QComboBox;
-    m_filterStatut->addItems({"Tous les statuts", "En bonne santé", "Surveillance"});
+    m_filterStatut->addItems({"Tous les statuts", "En bonne sant\u00e9", "Surveillance"});
     m_filterStatut->setMinimumHeight(38);
     m_filterStatut->setFixedWidth(160);
     auto *btnSort = new QPushButton("\U0001F524  Trier par nom");
     btnSort->setObjectName("secondary");
     btnSort->setMinimumHeight(38);
     btnSort->setCursor(Qt::PointingHandCursor);
-    m_btnReset = new QPushButton("✕  Réinitialiser");
+    m_btnReset = new QPushButton("\u2715  R\u00e9initialiser");
     m_btnReset->setObjectName("link");
     m_btnReset->setCursor(Qt::PointingHandCursor);
     m_btnReset->setVisible(false);
@@ -2570,7 +2605,7 @@ QWidget *GPetManager::buildListPage()
     // ---- tableau
     m_table = new QTableWidget(0, 10);
     m_table->setMinimumHeight(300);
-    m_table->setHorizontalHeaderLabels({"ID", "Photo", "Nom", "Espèce", "Race", "Sexe", "Âge", "Poids", "Statut", "Actions"});
+    m_table->setHorizontalHeaderLabels({"ID", "Photo", "Nom", "Esp\u00e8ce", "Race", "Sexe", "\u00c2ge", "Poids", "Statut", "Actions"});
     m_table->verticalHeader()->setVisible(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -2632,11 +2667,11 @@ QWidget *GPetManager::buildForm()
     m_fNom = new QLineEdit;   m_fNom->setPlaceholderText("Ex: Luna");
     m_fEspece = new QComboBox; m_fEspece->addItems({"Chien", "Chat", "Lapin"});
     m_fEspece->setCurrentIndex(-1);
-    m_fEspece->setPlaceholderText("Sélectionner une espèce");
+    m_fEspece->setPlaceholderText("S\u00e9lectionner une esp\u00e8ce");
     m_fRace = new QLineEdit;  m_fRace->setPlaceholderText("Ex: Golden Retriever");
-    m_fSexe = new QComboBox;  m_fSexe->addItems({"Femelle", "Mâle"});
+    m_fSexe = new QComboBox;  m_fSexe->addItems({"Femelle", "M\u00e2le"});
     m_fSexe->setCurrentIndex(-1);
-    m_fSexe->setPlaceholderText("Sélectionner un sexe");
+    m_fSexe->setPlaceholderText("S\u00e9lectionner un sexe");
     m_fDate = new QDateEdit(QDate::currentDate());
     m_fDate->setCalendarPopup(true);
     m_fDate->setDisplayFormat("dd/MM/yyyy");
@@ -2646,21 +2681,16 @@ QWidget *GPetManager::buildForm()
     m_fDesc = new QTextEdit;
     m_fDesc->setPlaceholderText("Informations sur l'animal...");
     m_fDesc->setFixedHeight(52);
-    m_fStatut = new QComboBox; m_fStatut->addItems({"En bonne santé", "Surveillance"});
+    m_fStatut = new QComboBox; m_fStatut->addItems({"En bonne sant\u00e9", "Surveillance"});
     g->addWidget(lbl("Nom *"), 1, 1);          g->addWidget(m_fNom, 2, 1);
-    g->addWidget(lbl("Espèce *"), 1, 2);  g->addWidget(m_fEspece, 2, 2);
+    g->addWidget(lbl("Esp\u00e8ce *"), 1, 2);  g->addWidget(m_fEspece, 2, 2);
     g->addWidget(lbl("Race *"), 1, 3);         g->addWidget(m_fRace, 2, 3);
     g->addWidget(lbl("Sexe *"), 3, 1);         g->addWidget(m_fSexe, 4, 1);
     g->addWidget(lbl("Date de naissance *"), 3, 2); g->addWidget(m_fDate, 4, 2);
     g->addWidget(lbl("Poids (kg) *"), 3, 3);   g->addWidget(m_fPoids, 4, 3);
     g->addWidget(lbl("Description"), 5, 1, 1, 3);
     g->addWidget(m_fDesc, 6, 1, 1, 3);
-    g->addWidget(lbl("Statut de santé"), 7, 1);       g->addWidget(m_fStatut, 8, 1);
-    m_fPere = new QComboBox;
-    m_fMere = new QComboBox;
-    connect(m_fEspece, &QComboBox::currentIndexChanged, this, [this] { remplirParents(m_editId); });
-    g->addWidget(lbl("Père (optionnel)"), 7, 2);       g->addWidget(m_fPere, 8, 2);
-    g->addWidget(lbl("Mère (optionnelle)"), 7, 3);     g->addWidget(m_fMere, 8, 3);
+    g->addWidget(lbl("Statut de sant\u00e9"), 7, 1);       g->addWidget(m_fStatut, 8, 1);
     auto *btnCancel = new QPushButton("Annuler");
     btnCancel->setObjectName("secondary");
     m_btnSave = new QPushButton("\U0001F4BE  Enregistrer");
@@ -2715,12 +2745,12 @@ QWidget *GPetManager::buildDetail()
         h->addWidget(value, 1);
         lay->addLayout(h);
     };
-    row("\U0001F43E", "Espèce", m_dEspece);
+    row("\U0001F43E", "Esp\u00e8ce", m_dEspece);
     row("\U0001F9B4", "Race", m_dRace);
-    row("⚥", "Sexe", m_dSexe);
+    row("\u26A5", "Sexe", m_dSexe);
     row("\U0001F4C5", "Date de naissance", m_dNaiss);
-    row("⚖", "Poids", m_dPoids);
-    row("⏳", "Âge", m_dAge);
+    row("\u2696", "Poids", m_dPoids);
+    row("\u23F3", "\u00c2ge", m_dAge);
     auto *dt = new QLabel("Description");
     dt->setObjectName("detailSection");
     lay->addWidget(dt);
@@ -2730,23 +2760,40 @@ QWidget *GPetManager::buildDetail()
     m_dDesc->setMinimumHeight(52);
     m_dDesc->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     lay->addWidget(m_dDesc);
-    auto *ct = new QLabel("Consanguinité");
+    auto *cscore = new QLabel("Score de sant\u00e9");
+    cscore->setObjectName("detailSection");
+    lay->addWidget(cscore);
+    m_dScore = new QLabel;
+    m_dScore->setWordWrap(true);
+    m_dScore->setTextFormat(Qt::RichText);
+    m_dScore->setStyleSheet("font-size:12px;");
+    lay->addWidget(m_dScore);
+    auto *ct = new QLabel("Temp\u00e9rature");
     ct->setObjectName("detailSection");
     lay->addWidget(ct);
-    m_dConsang = new InbreedingBar;
-    lay->addWidget(m_dConsang);
-    m_dConsangTxt = new QLabel;
-    m_dConsangTxt->setWordWrap(true);
-    m_dConsangTxt->setStyleSheet("font-size:11px;");
-    lay->addWidget(m_dConsangTxt);
+    m_dTemp = new QLabel;
+    m_dTemp->setWordWrap(true);
+    m_dTemp->setTextFormat(Qt::RichText);
+    m_dTemp->setStyleSheet("font-size:12px;");
+    lay->addWidget(m_dTemp);
     lay->addStretch();
-    auto *bTree = new QPushButton("\U0001F333  Arbre généalogique");
-    bTree->setObjectName("secondary");
-    bTree->setCursor(Qt::PointingHandCursor);
-    lay->addWidget(bTree);
-    connect(bTree, &QPushButton::clicked, this, &GPetManager::ouvrirArbre);
+    auto *bTemp = new QPushButton("\U0001F321  Temp\u00e9rature");
+    bTemp->setObjectName("secondary");
+    bTemp->setCursor(Qt::PointingHandCursor);
+    lay->addWidget(bTemp);
+    connect(bTemp, &QPushButton::clicked, this, &GPetManager::ouvrirTemperature);
+    auto *bCarnet = new QPushButton("\U0001F4D2  Carnet de sant\u00e9");
+    bCarnet->setObjectName("secondary");
+    bCarnet->setCursor(Qt::PointingHandCursor);
+    lay->addWidget(bCarnet);
+    connect(bCarnet, &QPushButton::clicked, this, &GPetManager::ouvrirCarnet);
+    auto *bRation = new QPushButton("\U0001F37D  Ration");
+    bRation->setObjectName("secondary");
+    bRation->setCursor(Qt::PointingHandCursor);
+    lay->addWidget(bRation);
+    connect(bRation, &QPushButton::clicked, this, &GPetManager::ouvrirRation);
     auto *btns = new QHBoxLayout;
-    auto *bEdit = new QPushButton("✎  Modifier");      bEdit->setObjectName("primary");
+    auto *bEdit = new QPushButton("\u270e  Modifier");      bEdit->setObjectName("primary");
     auto *bDel  = new QPushButton("\U0001F5D1  Supprimer"); bDel->setObjectName("danger");
     bEdit->setCursor(Qt::PointingHandCursor);
     bDel->setCursor(Qt::PointingHandCursor);
@@ -2775,31 +2822,8 @@ int GPetManager::requireSelection()
 {
     int i = currentIndex();
     if (i < 0)
-        QMessageBox::information(this, "Aucune sélection", "Veuillez d'abord sélectionner un animal dans le tableau.");
+        QMessageBox::information(this, "Aucune s\u00e9lection", "Veuillez d'abord s\u00e9lectionner un animal dans le tableau.");
     return i;
-}
-
-// ============================================================ généalogie : combos Père / Mère
-void GPetManager::remplirParents(const QString &exclure)
-{
-    if (!m_fPere || !m_fMere) return;
-    const QString pereActuel = m_fPere->currentData().toString();
-    const QString mereActuelle = m_fMere->currentData().toString();
-    QSignalBlocker b1(m_fPere), b2(m_fMere);
-    m_fPere->clear();
-    m_fMere->clear();
-    m_fPere->addItem("— Inconnu —", QString());
-    m_fMere->addItem("— Inconnue —", QString());
-    const QString espece = (m_fEspece && m_fEspece->currentIndex() >= 0) ? m_fEspece->currentText() : QString();
-    for (const Animal &a : std::as_const(m_animals)) {
-        if (a.id == exclure) continue;                      // un animal n'est pas son propre parent
-        if (!espece.isEmpty() && a.espece != espece) continue;   // parents de la même espèce seulement
-        const QString txt = QString("%1 (%2)").arg(a.nom, a.id);
-        if (a.sexe == "Mâle")   m_fPere->addItem(txt, a.id);
-        if (a.sexe == "Femelle")      m_fMere->addItem(txt, a.id);
-    }
-    int i = m_fPere->findData(pereActuel);   m_fPere->setCurrentIndex(i < 0 ? 0 : i);
-    i = m_fMere->findData(mereActuelle);     m_fMere->setCurrentIndex(i < 0 ? 0 : i);
 }
 
 void GPetManager::majAlertes()
@@ -2823,12 +2847,55 @@ void GPetManager::ouvrirAlertes()
     dlg.exec();
 }
 
-void GPetManager::ouvrirArbre()
+// ============================================================ température : fenêtre de surveillance
+void GPetManager::ouvrirTemperature()
 {
     int i = requireSelection();
     if (i < 0) return;
-    PedigreeDialog dlg(m_animals[i], m_animals, this);
+    const QString id = m_animals[i].id;
+    Animal maj;
+    {
+        TemperatureDialog dlg(m_animals[i], this);
+        // Arduino : la fenêtre reçoit les mesures (TEMP;) via lireArduino() et pilote les LED de la carte
+        dlg.setArduinoDisponible(A.getserial()->isOpen(), A.getarduino_port_name());
+        connect(&dlg, &TemperatureDialog::envoyerArduino, this, &GPetManager::envoyerArduino);
+        m_dlgTemp = &dlg;
+        dlg.exec();
+        m_dlgTemp = nullptr;
+        maj = dlg.animal();
+    }
+    if (const int k0 = indexOf(id); k0 >= 0) m_animals[k0] = maj;
+    // les mesures ont pu changer : on rafraîchit la fiche et le badge des alertes
+    majAlertes();
+    const int k = indexOf(id);
+    if (k >= 0) showDetail(k);
+}
+
+// ============================================================ ration intelligente (Smart Feeding)
+void GPetManager::ouvrirRation()
+{
+    int i = requireSelection();
+    if (i < 0) return;
+    RationDialog dlg(m_animals[i], this);   // calcul dans la classe Ration (animal.cpp), aucune requête ici
     dlg.exec();
+}
+
+// ============================================================ carnet de santé + score intelligent
+void GPetManager::ouvrirCarnet()
+{
+    int i = requireSelection();
+    if (i < 0) return;
+    const QString id = m_animals[i].id;
+    Animal maj;
+    {
+        CarnetDialog dlg(m_animals[i], this);
+        dlg.exec();
+        maj = dlg.animal();
+    }
+    if (const int k0 = indexOf(id); k0 >= 0) m_animals[k0] = maj;
+    majAlertes();
+    const int k = indexOf(id);
+    if (k >= 0) showDetail(k);
 }
 
 // ============================================================ READ : afficher le tableau
@@ -2876,7 +2943,7 @@ void GPetManager::refreshTable()
             al->addWidget(b);
             return b;
         };
-        auto *be = mkBtn("✎", "actEdit", "Modifier");
+        auto *be = mkBtn("\u270e", "actEdit", "Modifier");
         auto *bd = mkBtn("\U0001F5D1", "actDel", "Supprimer");
         const QString id = a.id;
         connect(be, &QToolButton::clicked, this, [this, id] {
@@ -2908,8 +2975,8 @@ void GPetManager::applyFilter()
         m_table->setRowHidden(i, !match);
         if (match) ++visible;
     }
-    m_count->setText(visible > 1 ? QString("%1 animaux trouvés").arg(visible)
-                                 : QString("%1 animal trouvé").arg(visible));
+    m_count->setText(visible > 1 ? QString("%1 animaux trouv\u00e9s").arg(visible)
+                                 : QString("%1 animal trouv\u00e9").arg(visible));
     m_btnReset->setVisible(!q.isEmpty() || !esp.isEmpty() || st != 0);   // visible seulement si un filtre est actif
 }
 
@@ -2941,9 +3008,6 @@ void GPetManager::clearForm()
     m_fDate->setDate(QDate::currentDate());
     m_fPoids->setValue(0);
     m_fDesc->clear();
-    remplirParents();
-    m_fPere->setCurrentIndex(0);
-    m_fMere->setCurrentIndex(0);
 }
 
 // ============================================================ UPDATE (1/2) : charger l'animal dans le formulaire
@@ -2954,8 +3018,8 @@ void GPetManager::editAnimal(const QString &id)
     const Animal &a = m_animals[i];
     m_editId = id;
     m_photoPath = a.photo;
-    m_formTitle->setText("✎  Modifier l'animal " + a.id);
-    m_btnSave->setText("\U0001F4BE  Mettre à jour");
+    m_formTitle->setText("\u270e  Modifier l'animal " + a.id);
+    m_btnSave->setText("\U0001F4BE  Mettre \u00e0 jour");
     m_fNom->setText(a.nom);
     m_fEspece->setCurrentText(a.espece);
     m_fRace->setText(a.race);
@@ -2964,9 +3028,6 @@ void GPetManager::editAnimal(const QString &id)
     m_fDate->setDate(a.naissance);
     m_fPoids->setValue(a.poids);
     m_fDesc->setPlainText(a.description);
-    remplirParents(a.id);
-    { int k = m_fPere->findData(a.idPere); m_fPere->setCurrentIndex(k < 0 ? 0 : k); }
-    { int k = m_fMere->findData(a.idMere); m_fMere->setCurrentIndex(k < 0 ? 0 : k); }
     QPixmap px;
     if (!a.photo.isEmpty() && px.load(a.photo))
         m_formPhoto->setPixmap(px.scaled(100, 90, Qt::KeepAspectRatio, Qt::SmoothTransformation));
@@ -2994,25 +3055,22 @@ void GPetManager::saveAnimal()
     a.poids = m_fPoids->value();
     a.description = m_fDesc->toPlainText().trimmed();
     a.photo = m_photoPath;
-    a.idPere = m_fPere->currentData().toString();
-    a.idMere = m_fMere->currentData().toString();
 
     // 2) contrôle de saisie (code C++ dans la classe Animal)
     QString err = a.controleSaisie();
-    if (err.isEmpty()) err = a.controleGenealogie(m_animals);
     if (!err.isEmpty()) {
         QMessageBox::warning(this, "Saisie invalide", err);
         return;
     }
 
-    // 3) CREATE ou UPDATE dans Oracle (la requête est dans la classe Animal)
+    // 3) CREATE ou UPDATE dans Oracle (la requ\u00eate est dans la classe Animal)
     bool ok = (idx >= 0) ? a.modifier() : a.ajouter();
     if (!ok) {
         QMessageBox::critical(this, "Erreur Oracle", Animal::derniereErreur());
         return;
     }
 
-    // 4) on recharge depuis la base et on rafraîchit l'affichage
+    // 4) on recharge depuis la base et on rafra\u00eechit l'affichage
     chargerAnimaux();
     {
         QSignalBlocker b1(m_search);
@@ -3023,12 +3081,12 @@ void GPetManager::saveAnimal()
         m_filterStatut->setCurrentIndex(0);
     }
     refreshTable();
-    updateDashboard();                                       // les graphiques se mettent à jour automatiquement
+    updateDashboard();                                       // les graphiques se mettent \u00e0 jour automatiquement
     int sel = indexOf(a.id);
     m_table->selectRow(sel);
     showDetail(sel);
     clearForm();
-    statusBar()->showMessage(idx >= 0 ? "Animal modifié : " + a.nom : "Animal ajouté : " + a.nom, 4000);
+    statusBar()->showMessage(idx >= 0 ? "Animal modifi\u00e9 : " + a.nom : "Animal ajout\u00e9 : " + a.nom, 4000);
 }
 
 void GPetManager::trierParNom()
@@ -3049,8 +3107,8 @@ void GPetManager::showDetail(int i)
     const Animal &a = m_animals[i];
     m_dPhoto->setPixmap(avatar(a, 100));
     m_dNom->setText(a.nom);
-    bool ok = a.statut == "En bonne santé";
-    m_dStatut->setText("●  " + a.statut);
+    bool ok = a.statut == "En bonne sant\u00e9";
+    m_dStatut->setText("\u25cf  " + a.statut);
     m_dStatut->setStyleSheet(QString("background:%1; color:%2; border-radius:11px;"
                                      "padding:3px 10px; font-size:11px; font-weight:600;")
                              .arg(ok ? "#D5F0DF" : "#FFF0BF", ok ? "#2E7D52" : "#B8860B"));
@@ -3065,33 +3123,38 @@ void GPetManager::showDetail(int i)
     m_dAge->setText(ageText(a.naissance));
     m_dDesc->setText(a.description);
 
-    // consanguinité (calcul C++ sur le graphe des parents, aucune requête SQL ici)
-    const Pedigree ped(m_animals);
-    const bool connu = !a.idPere.isEmpty() && !a.idMere.isEmpty();
-    const double f = ped.coefficient(a.id);
-    m_dConsang->setValue(f, connu);
-    if (connu) {
-        m_dConsangTxt->setText(QString("<b style='color:%1'>%2 % — %3</b>")
-                                   .arg(Pedigree::couleur(f).name(),
-                                        QString::number(f * 100.0, 'f', 2).replace('.', ','),
-                                        Pedigree::niveau(f)));
+    // score de santé intelligent (ScoreSante : température, carnet, poids, âge)
+    {
+        const ScoreSante sc = ScoreSante::calculer(a);
+        m_dScore->setText(QString("<b style='font-size:20px; color:%1'>%2 / 100</b> &nbsp;<span style='color:%1'>%3</span>")
+                              .arg(sc.couleur.name()).arg(sc.score).arg(sc.niveau));
+    }
+
+    // dernière température mesurée : attributs TEMPERATURE / DATETEMP de l'animal
+    if (a.aTemperature) {
+        const QString etat = MesureTemp::evaluer(a.espece, a.temperature);
+        m_dTemp->setText(QString("<b style='font-size:15px; color:%1'>%2 \u00b0C \u2014 %3</b><br>"
+                                 "<span style='color:#5B706B'>le %4</span>")
+                             .arg(MesureTemp::couleurEtat(etat).name(),
+                                  QString::number(a.temperature, 'f', 1).replace('.', ','),
+                                  MesureTemp::libelleEtat(etat),
+                                  a.dateTemp.isValid() ? a.dateTemp.toString("dd/MM \u00e0 HH:mm") : QString("?")));
     } else {
-        m_dConsangTxt->setText("<span style='color:#5B706B'>Renseignez le père et la mère (Modifier) pour calculer le taux.</span>");
+        m_dTemp->setText("<span style='color:#5B706B'>Aucune mesure. Cliquez sur \u00ab Temp\u00e9rature \u00bb pour lancer la mesure.</span>");
     }
 }
 
 void GPetManager::clearDetail()
 {
     m_dPhoto->setPixmap(QPixmap());
-    m_dNom->setText("Aucun animal sélectionné");
+    m_dNom->setText("Aucun animal s\u00e9lectionn\u00e9");
     m_dStatut->clear();
     m_dStatut->setStyleSheet(QString());
     m_dStatut->hide();
     m_dId->clear();
     m_dId->hide();
-    for (QLabel *l : {m_dEspece, m_dRace, m_dSexe, m_dNaiss, m_dPoids, m_dAge, m_dDesc, m_dConsangTxt})
+    for (QLabel *l : {m_dEspece, m_dRace, m_dSexe, m_dNaiss, m_dPoids, m_dAge, m_dDesc, m_dScore, m_dTemp})
         l->clear();
-    m_dConsang->setValue(0, false);
 }
 
 void GPetManager::choosePhoto()
@@ -3099,7 +3162,7 @@ void GPetManager::choosePhoto()
     QString f = QFileDialog::getOpenFileName(this, "Choisir une photo", QString(), "Images (*.png *.jpg *.jpeg)");
     if (f.isEmpty()) return;
     if (QFileInfo(f).size() > 5 * 1024 * 1024) {
-        QMessageBox::warning(this, "Photo trop volumineuse", "La photo ne doit pas dépasser 5 Mo.");
+        QMessageBox::warning(this, "Photo trop volumineuse", "La photo ne doit pas d\u00e9passer 5 Mo.");
         return;
     }
     QPixmap px(f);
@@ -3315,6 +3378,12 @@ void GPetManager::viderDetailsRdv()
 {
     m_detailsRdv = Rendezvous();
     ui->frameDetailsRdv->setVisible(false);
+    ui->lblTitreDetailsRdv->setText("Détails du rendez-vous");
+    /* La liste reprend sa place, sauf si le calendrier l'occupe déjà : les
+     * détails ont pu être ouverts depuis une case du calendrier. */
+    if (!ui->frameCalendrierRdv->isVisible())
+        ui->tableRdv->setVisible(true);
+    armerArduinoRdv();                      // plus de rendez-vous ouvert : bouton inactif
 }
 
 void GPetManager::afficherDetailsRdv(int id)
@@ -3342,7 +3411,14 @@ void GPetManager::afficherDetailsRdv(int id)
                                    ? QString("—")
                                    : QString("%1 (%2)").arg(r.getNomEmploye(),
                                                             Rendezvous::formaterIdEmploye(r.getIdEmploye())));
+    /* Les détails remplacent la liste au lieu de se serrer en dessous : ils
+     * disposent ainsi de toute la largeur, et le bouton « Fermer » ramène au
+     * tableau. C'est déjà le fonctionnement du calendrier de ce module. */
+    ui->lblTitreDetailsRdv->setText("Détails du rendez-vous "
+                                    + Rendezvous::formaterId(r.getId()));
+    ui->tableRdv->setVisible(false);
     ui->frameDetailsRdv->setVisible(true);   // visible seulement après un clic sur un rendez-vous
+    armerArduinoRdv();                       // le bouton de la carte devient actif
 }
 
 void GPetManager::on_tableRdv_clicked(const QModelIndex &index)
@@ -3511,6 +3587,11 @@ void GPetManager::on_btnFermerDetailsRdv_clicked()
 {
     viderDetailsRdv();
     ui->tableRdv->clearSelection();
+    /* clearSelection() ne déplace pas la cellule courante : sans ce verrou,
+     * itemSelectionChanged() repartirait vers afficherDetailsRdv() et les
+     * détails se rouvriraient aussitôt après avoir été fermés. */
+    QSignalBlocker verrou(ui->tableCalendrierRdv);
+    ui->tableCalendrierRdv->setCurrentItem(nullptr);
     ui->tableCalendrierRdv->clearSelection();
 }
 
@@ -3964,7 +4045,7 @@ void GPetManager::on_btnCalendrierRdv_clicked()
 {
     fermerFormulaireRdv();
     ui->frameStatsRdv->setVisible(false);          // un seul panneau à la fois
-    ui->frameDetailsRdv->setVisible(false);
+    viderDetailsRdv();                             // et le titre des détails repart à zéro
     ui->tableRdv->setVisible(false);               // le calendrier prend toute la largeur
     afficherCalendrierRdv();
     ui->frameCalendrierRdv->setVisible(true);
@@ -3973,7 +4054,7 @@ void GPetManager::on_btnCalendrierRdv_clicked()
 void GPetManager::on_btnFermerCalendrierRdv_clicked()
 {
     ui->frameCalendrierRdv->setVisible(false);
-    ui->tableRdv->setVisible(true);
+    viderDetailsRdv();      // ferme les détails ouverts depuis une case et remet la liste
 }
 
 void GPetManager::on_btnMoisPrecedentRdv_clicked()
@@ -4062,6 +4143,22 @@ void GPetManager::configurerPageCommandes()
     ui->txtQuantiteCommande->setValidator(new QIntValidator(1, 99999999, this));
 
     remplirListeEmployesCommande();     // liste déroulante « Employé » (table EMPLOYE)
+    remplirListeProduitsCommande();     // liste déroulante « Produit » (catalogue du fournisseur)
+
+    /* Complétion du nom du fournisseur : « Pha » propose « PharmaVet Tunisie ».
+     * La liste des produits dépend de ce nom, elle se remplit donc plus tôt.
+     * Elle est lue une fois au démarrage : les fournisseurs ne changent pas en
+     * cours de session (le module Fournisseurs a sa propre page). */
+    /* Le menu déroulant des produits est plus large que son champ : les noms longs
+     * et leur prix de gros tiennent en entier à l'ouverture de la liste, ce qui
+     * permet de comparer les prix avant de choisir. Le champ fermé peut en tronquer
+     * la fin, mais le prix exact reste affiché juste en dessous. */
+    ui->cmbProduitCommande->view()->setMinimumWidth(380);
+
+    auto *completeurFournisseur = new QCompleter(Commande::nomsFournisseurs(), this);
+    completeurFournisseur->setCaseSensitivity(Qt::CaseInsensitive);
+    completeurFournisseur->setFilterMode(Qt::MatchContains);
+    ui->txtFournisseurCommande->setCompleter(completeurFournisseur);
 
     // Figures des statistiques, placées dans les zones prévues dans le .ui
     m_camembertCommande = new CamembertCommande(ui->zoneCamembertCommande);
@@ -4126,6 +4223,11 @@ void GPetManager::rafraichirCommandes()
     ui->tableCommande->clearSelection();
 
     // Les statistiques sont recalculées à l'ouverture de leur fenêtre (bouton « Statistiques »)
+
+    /* Arduino : ajouter, modifier ou supprimer une commande peut changer le nombre
+     * de livrées. L'écran est donc remis à jour ici, au seul endroit par lequel
+     * passent toutes les modifications du tableau. */
+    majArduinoCommandes();
 }
 
 /* MÉTIER (module Commandes) : statistiques.
@@ -4137,6 +4239,7 @@ void GPetManager::rafraichirCommandes()
 void GPetManager::on_btnStatsCommande_clicked()
 {
     fermerFormulaireCommande();                  // un seul panneau à la fois
+    viderDetailsCommande();                      // la zone de gauche revient à la liste
     afficherStatistiquesCommandes();             // chiffres recalculés à chaque ouverture
     ui->frameStatsCommande->setVisible(true);
 }
@@ -4220,10 +4323,16 @@ void GPetManager::on_cmbTriCommande_currentIndexChanged(int) { rafraichirCommand
 /* ------------------------------------------------------------------
  *  Read : détails d'une commande (clic sur une ligne du tableau)
  * ------------------------------------------------------------------ */
+/* Ferme les détails et rend la main à la liste.
+ * Même principe que le calendrier du module Rendez-vous : un seul des deux
+ * occupe la zone de gauche, jamais les deux à la fois. */
 void GPetManager::viderDetailsCommande()
 {
     m_details = Commande();
     ui->frameDetailsCommande->setVisible(false);
+    ui->tableCommande->setVisible(true);
+    ui->lblTitreDetailsCommande->setText("Détails d'une commande");
+    majArduinoCommandes();      // l'écran revient au total dès qu'on quitte les détails
 }
 
 void GPetManager::afficherDetailsCommande(int id)
@@ -4249,19 +4358,58 @@ void GPetManager::afficherDetailsCommande(int id)
     ui->lblDetVal6Commande->setText(c.getMontantTotal() > 0
                                         ? QString::number(c.getMontantTotal(), 'f', 3) + " TND"
                                         : QString("Non défini"));
+    /* Ligne de commande : le produit et le prix auquel il a été commandé.
+     * « — » pour les commandes antérieures à la ligne de commande. */
+    ui->lblDetVal8Commande->setText(
+        c.getIdProduit() > 0
+            ? QString("%1 (%2)").arg(c.getNomProduit().isEmpty() ? QString("produit supprimé")
+                                                                 : c.getNomProduit(),
+                                     Commande::formaterIdProduit(c.getIdProduit()))
+            : QString("—"));
+    ui->lblDetVal9Commande->setText(c.getPrixUnitaire() > 0
+                                        ? QString::number(c.getPrixUnitaire(), 'f', 3) + " TND"
+                                        : QString("—"));
     // employé qui a passé la commande : nom récupéré par charger() (jointure sur EMPLOYE)
     ui->lblDetVal7Commande->setText(c.getNomEmploye().isEmpty()
                                         ? QString("—")
                                         : QString("%1 (%2)").arg(c.getNomEmploye(),
                                                                  Commande::formaterIdEmploye(c.getIdEmploye())));
-    ui->frameDetailsCommande->setVisible(true);   // visible seulement après un clic sur une commande
+    /* Les détails remplacent la liste au lieu de se serrer en dessous : ils
+     * disposent ainsi de toute la largeur, et le bouton « Fermer » ramène au
+     * tableau. C'est le fonctionnement du calendrier du module Rendez-vous. */
+    ui->lblTitreDetailsCommande->setText("Détails de la commande "
+                                         + Commande::formaterId(c.getId()));
+    ui->tableCommande->setVisible(false);
+    ui->frameDetailsCommande->setVisible(true);
 }
 
 void GPetManager::on_tableCommande_clicked(const QModelIndex &index)
 {
     if (!m_modeleCommandes || !index.isValid() || index.column() == 4)    // colonne Actions : gérée par le delegate
         return;
-    afficherDetailsCommande(m_modeleCommandes->data(m_modeleCommandes->index(index.row(), 0), Qt::EditRole).toInt());
+    const int id = m_modeleCommandes->data(m_modeleCommandes->index(index.row(), 0),
+                                           Qt::EditRole).toInt();
+    afficherDetailsCommande(id);
+
+    /* Arduino : l'écran ne montre que les commandes LIVRÉES. Pour toutes les
+     * autres, messageArduinoDetail renvoie une chaîne vide et l'écran garde le
+     * total affiché — le tri se fait donc dans le modèle, pas ici. */
+    const QString message = Commande::messageArduinoDetail(id);
+    if (!message.isEmpty())
+        envoyerArduino(message);
+}
+
+/* Envoie à l'écran le nombre total de commandes livrées.
+ * Le garde-fou évite d'écrire sur l'afficheur depuis une autre page : la
+ * méthode est appelée après chaque changement du tableau, y compris quand
+ * l'utilisateur travaille ailleurs. */
+void GPetManager::majArduinoCommandes()
+{
+    if (ui->SWModules->currentIndex() != PAGE_COMMANDES)
+        return;
+    const QString message = Commande::messageArduinoTotal();
+    if (!message.isEmpty())
+        envoyerArduino(message);
 }
 
 /* ------------------------------------------------------------------
@@ -4286,6 +4434,66 @@ void GPetManager::remplirListeEmployesCommande()
     ui->cmbEmployeCommande->setCurrentIndex(position >= 0 ? position : 0);
 }
 
+/* Remplit la liste déroulante « Produit » avec le CATALOGUE du fournisseur saisi
+ * (table PRODUIT_FOURNISSEUR) : ce qu'il vend, et à quel prix de gros.
+ * Le prix de gros de chaque produit est rangé dans l'élément de la liste
+ * (Qt::UserRole + 1), ce qui évite une requête à chaque changement de sélection.
+ * Appelée à chaque changement du nom du fournisseur. */
+void GPetManager::remplirListeProduitsCommande()
+{
+    const int idChoisi = ui->cmbProduitCommande->currentData().toInt();   // on garde la sélection
+
+    const QString saisie = ui->txtFournisseurCommande->text().trimmed();
+    const QList<ProduitChoix> produits = Commande::produitsDuFournisseur(saisie);
+
+    {
+        const QSignalBlocker b(ui->cmbProduitCommande);
+        ui->cmbProduitCommande->clear();
+        if (produits.isEmpty()) {
+            ui->cmbProduitCommande->addItem(saisie.isEmpty()
+                                                ? "— Saisissez d'abord un fournisseur —"
+                                                : "— Aucun produit pour ce fournisseur —", 0);
+        } else {
+            ui->cmbProduitCommande->addItem("— Choisir un produit —", 0);
+            for (const ProduitChoix &p : produits) {
+                ui->cmbProduitCommande->addItem(p.libelleAvecPrix, p.id);
+                ui->cmbProduitCommande->setItemData(ui->cmbProduitCommande->count() - 1,
+                                                    p.prixAchat, Qt::UserRole + 1);
+            }
+        }
+        const int position = ui->cmbProduitCommande->findData(idChoisi);
+        ui->cmbProduitCommande->setCurrentIndex(position >= 0 ? position : 0);
+    }
+
+    /* Un fournisseur connu mais sans catalogue est une anomalie de données, pas une
+     * faute de l'utilisateur : on le dit plutôt que de laisser une liste vide. */
+    const bool fournisseurConnu = !Commande::typeProduitFournisseur(saisie).isEmpty();
+    ui->lblChamp6Commande->setTextFormat(Qt::RichText);
+    ui->lblChamp6Commande->setText(
+        (fournisseurConnu && produits.isEmpty())
+            ? QString("Produit <span style=\"color:#C77700\">— ce fournisseur n'a aucun "
+                      "produit à son catalogue</span>")
+            : QString("Produit"));
+
+    majPrixCommande();
+}
+
+/* Affiche le PRIX D'ACHAT du produit sélectionné : le prix de gros du fournisseur,
+ * celui qui sera recopié dans LIGNE_CMD. Ce n'est pas le prix de vente au client,
+ * qui reste celui de la fiche produit du module Stock. */
+void GPetManager::majPrixCommande()
+{
+    if (ui->cmbProduitCommande->currentData().toInt() <= 0) {
+        ui->txtPrixCommande->clear();
+        return;
+    }
+    const double prixAchat = ui->cmbProduitCommande->currentData(Qt::UserRole + 1).toDouble();
+    ui->txtPrixCommande->setText(prixAchat > 0 ? QString::number(prixAchat, 'f', 3) + " TND"
+                                               : QString());
+}
+
+void GPetManager::on_cmbProduitCommande_currentIndexChanged(int) { majPrixCommande(); }
+
 void GPetManager::viderFormulaireCommande()
 {
     m_mode = ModeFormulaire::Ajout;
@@ -4297,6 +4505,8 @@ void GPetManager::viderFormulaireCommande()
     ui->cmbStatutFormCommande->setCurrentIndex(0);
     remplirListeEmployesCommande();                 // la liste suit les employés présents en base
     ui->cmbEmployeCommande->setCurrentIndex(0);     // « — Choisir un employé — »
+    remplirListeProduitsCommande();                 // vide tant qu'aucun fournisseur n'est saisi
+    ui->txtPrixCommande->clear();
     ui->lblTitreFormCommande->setText("Ajouter une commande");
 }
 
@@ -4309,6 +4519,7 @@ void GPetManager::fermerFormulaireCommande()
 void GPetManager::on_btnAjouterCommande_clicked()       // « + Ajouter » : ouvre le formulaire
 {
     ui->frameStatsCommande->setVisible(false);   // un seul panneau à la fois dans la colonne
+    viderDetailsCommande();                      // on revient à la liste si les détails sont ouverts
     viderFormulaireCommande();
     ui->tableCommande->clearSelection();
     ui->frameFormCommande->setVisible(true);
@@ -4335,6 +4546,30 @@ void GPetManager::ouvrirEditionCommande(int id)
     ui->dateLivCommande->setDate(c.getDateLivraison().isValid() ? c.getDateLivraison()
                                                                 : ui->dateLivCommande->minimumDate());
     ui->txtFournisseurCommande->setText(c.getNomFournisseur());
+    remplirListeProduitsCommande();              // la liste dépend du fournisseur chargé
+    {   // produit commandé : on le présélectionne dans la liste
+        const QSignalBlocker b(ui->cmbProduitCommande);
+        int position = ui->cmbProduitCommande->findData(c.getIdProduit());
+        if (position < 0 && c.getIdProduit() > 0) {
+            /* Le produit n'est plus dans la liste (il a changé de catégorie, ou le
+             * fournisseur a changé de type depuis) : on l'ajoute pour ne pas le perdre
+             * silencieusement à l'enregistrement. */
+            const QString nom = Commande::nomProduitStock(c.getIdProduit());
+            const QString libelle = Commande::formaterIdProduit(c.getIdProduit())
+                                    + (nom.isEmpty() ? QString() : " - " + nom)
+                                    + "  (hors catalogue)";
+            ui->cmbProduitCommande->addItem(libelle, c.getIdProduit());
+            position = ui->cmbProduitCommande->count() - 1;
+            // prix historique de la ligne, pour que la sélection reste cohérente
+            ui->cmbProduitCommande->setItemData(position, c.getPrixUnitaire(), Qt::UserRole + 1);
+        }
+        ui->cmbProduitCommande->setCurrentIndex(position >= 0 ? position : 0);
+    }
+    /* Prix ENREGISTRÉ au moment de la commande, et non prix actuel du produit :
+     * tant que l'on ne change pas de produit, la commande garde son prix. */
+    ui->txtPrixCommande->setText(c.getPrixUnitaire() > 0
+                                     ? QString::number(c.getPrixUnitaire(), 'f', 3) + " TND"
+                                     : QString());
     ui->txtQuantiteCommande->setText(c.getQuantite() > 0 ? QString::number(c.getQuantite()) : QString());
     ui->cmbStatutFormCommande->setCurrentText(c.getStatut());
     remplirListeEmployesCommande();
@@ -4362,6 +4597,8 @@ void GPetManager::on_btnEnregistrerCommande_clicked()
                  ui->txtQuantiteCommande->text().toInt());
     // employé qui a passé la commande (0 = aucun choix : refusé par le contrôle de saisie)
     c.setIdEmploye(ui->cmbEmployeCommande->currentData().toInt());
+    // produit commandé : il devient la ligne de commande (LIGNE_CMD), avec son prix
+    c.setIdProduit(ui->cmbProduitCommande->currentData().toInt());
 
     if (!edition) {
         if (c.ajouter()) {
@@ -4398,8 +4635,10 @@ void GPetManager::actionSurLigneCommande(int ligne, int action)
 
     if (action == 0)
         ouvrirEditionCommande(id);
-    else
+    else if (action == 1)
         supprimerCommande(id);
+    else
+        exporterCommandePdf(id);       // icône PDF : export direct depuis la ligne
 }
 
 void GPetManager::supprimerCommande(int id)
@@ -4431,10 +4670,24 @@ void GPetManager::on_btnExporterCommande_clicked()
         QMessageBox::warning(this, "Export", "Cliquez d'abord sur une commande du tableau.");
         return;
     }
+    exporterCommandePdf(m_details.getId());
+}
+
+/* Export PDF d'une commande désignée par son identifiant.
+ * La commande est RELUE dans la base : l'icône PDF de la colonne « Actions »
+ * fonctionne donc sans qu'il faille ouvrir les détails au préalable, et le document
+ * reflète toujours l'état enregistré, jamais un panneau resté à l'écran. */
+void GPetManager::exporterCommandePdf(int id)
+{
+    Commande cmd;                             // copie locale, relue dans la base
+    if (!cmd.charger(id)) {
+        QMessageBox::warning(this, "Export", cmd.erreur());
+        return;
+    }
 
     const QString chemin = QFileDialog::getSaveFileName(
         this, "Exporter la commande",
-        QDir::homePath() + "/commande_" + Commande::formaterId(m_details.getId()) + ".pdf",
+        QDir::homePath() + "/commande_" + Commande::formaterId(cmd.getId()) + ".pdf",
         "Fichiers PDF (*.pdf)");
     if (chemin.isEmpty())
         return;
@@ -4453,18 +4706,30 @@ void GPetManager::on_btnExporterCommande_clicked()
     int y = 300;
     painter.setFont(QFont("Segoe UI", 18, QFont::Bold));
     painter.setPen(QColor("#2A8C86"));
-    painter.drawText(200, y, "Pet Manager - Commande " + Commande::formaterId(m_details.getId()));
+    painter.drawText(200, y, "Pet Manager - Commande " + Commande::formaterId(cmd.getId()));
     y += 300;
 
     const QStringList lignes = {
-                                 "Date de commande : " + Commande::formaterDate(m_details.getDateCommande()),
-                                 "Date de livraison : " + (m_details.getDateLivraison().isValid()
-                                                               ? Commande::formaterDate(m_details.getDateLivraison()) : QString("—")),
-                                 "Statut : " + m_details.getStatut(),
-                                 "Fournisseur : " + m_details.getNomFournisseur(),
-                                 "Quantité : " + QString::number(m_details.getQuantite()),
-                                 "Montant total : " + (m_details.getMontantTotal() > 0
-                                                           ? QString::number(m_details.getMontantTotal(), 'f', 3) + " TND"
+                                 "Date de commande : " + Commande::formaterDate(cmd.getDateCommande()),
+                                 "Date de livraison : " + (cmd.getDateLivraison().isValid()
+                                                               ? Commande::formaterDate(cmd.getDateLivraison()) : QString("—")),
+                                 "Statut : " + cmd.getStatut(),
+                                 "Fournisseur : " + cmd.getNomFournisseur(),
+                                 "Produit : " + (cmd.getIdProduit() > 0
+                                                     ? QString("%1 (%2)").arg(cmd.getNomProduit(),
+                                                           Commande::formaterIdProduit(cmd.getIdProduit()))
+                                                     : QString("—")),
+                                 "Quantité : " + QString::number(cmd.getQuantite()),
+                                 "Prix unitaire (achat) : " + (cmd.getPrixUnitaire() > 0
+                                                           ? QString::number(cmd.getPrixUnitaire(), 'f', 3) + " TND"
+                                                           : QString("—")),
+                                 // total de la ligne : égal au montant tant qu'une commande
+                                 // ne porte qu'un produit, distinct le jour où elle en portera plusieurs
+                                 "Prix total de la ligne : " + (cmd.getPrixTotal() > 0
+                                                           ? QString::number(cmd.getPrixTotal(), 'f', 3) + " TND"
+                                                           : QString("—")),
+                                 "Montant total de la commande : " + (cmd.getMontantTotal() > 0
+                                                           ? QString::number(cmd.getMontantTotal(), 'f', 3) + " TND"
                                                            : QString("Non défini"))};
     painter.setFont(QFont("Segoe UI", 12));
     painter.setPen(Qt::black);
@@ -5534,6 +5799,7 @@ void GPetManager::on_btnPredictionCommande_clicked()
 {
     fermerFormulaireCommande();
     ui->frameStatsCommande->setVisible(false);     // un seul panneau à la fois
+    viderDetailsCommande();                        // la zone de gauche revient à la liste
     afficherPredictionCommande();
     ui->framePredictionCommande->setVisible(true);
 }
@@ -5731,7 +5997,189 @@ void GPetManager::majRisqueCommande()
     ui->lblRisqueTexteCommande->setText(texte);
 }
 
-void GPetManager::on_txtFournisseurCommande_textChanged(const QString &) { majRisqueCommande(); }
+void GPetManager::on_txtFournisseurCommande_textChanged(const QString &)
+{
+    remplirListeProduitsCommande();   // la liste des produits suit le catalogue du fournisseur
+    majRisqueCommande();
+}
 void GPetManager::on_txtQuantiteCommande_textChanged(const QString &) { majRisqueCommande(); }
 void GPetManager::on_dateCmdCommande_dateChanged(const QDate &) { majRisqueCommande(); }
 void GPetManager::on_dateLivCommande_dateChanged(const QDate &) { majRisqueCommande(); }
+
+// =====================================================================
+// === ARDUINO (atelier 4) : reception commune =========================
+// =====================================================================
+// Chaque ligne recue de l'Arduino est envoyee au module concerne
+// selon son debut (PROD / CHERCHE = Stock, les autres = Commandes plus tard).
+void GPetManager::lireArduino()
+{
+    bufferArduino += A.read_from_arduino();
+    while (bufferArduino.contains('\n')) {                 // une ligne complete
+        const int pos = bufferArduino.indexOf('\n');
+        const QString trame = QString::fromUtf8(bufferArduino.left(pos)).trimmed();
+        bufferArduino.remove(0, pos + 1);
+        if (trame.isEmpty()) continue;
+
+        qDebug() << "Arduino -> Qt :" << trame;
+        if (trame.startsWith("PROD;") || trame.startsWith("CHERCHE;"))
+            traiterArduinoStock(trame);
+        else if (trame.startsWith("RDV;"))
+            traiterArduinoRdv(trame);          // carte du module Rendez-vous
+        else if (trame.startsWith("TEMP;"))
+            traiterArduinoTemp(trame);         // carte du module Animaux (capteur de température)
+        // Module Commandes : ses messages seront traites ici
+    }
+}
+
+// OUTPUT : Qt -> Arduino (une ligne terminee par \n)
+void GPetManager::envoyerArduino(const QString &message)
+{
+    qDebug() << "Qt -> Arduino :" << message;
+    A.write_to_arduino((message + "\n").toUtf8());
+}
+
+// =====================================================================
+// === MODULE RENDEZ-VOUS : demi-scenario Arduino (bouton poussoir) ====
+// =====================================================================
+//  Carte propre au module, un seul composant : un bouton sur D2.
+//    Qt -> carte   RDV;ON  / RDV;OFF    le bouton est actif, ou non
+//    carte -> Qt   RDV;CLIC;n           n appuis comptés dans la même salve
+//
+//  La carte ne connaît ni les statuts ni les motifs : elle compte, Qt
+//  décide (Rendezvous::statutSelonClics).
+
+/* Le bouton n'est actif que si un rendez-vous est ouvert sur la page
+ * Rendez-vous : sans cela un appui malencontreux changerait le statut
+ * d'un rendez-vous que personne ne regarde. */
+void GPetManager::armerArduinoRdv()
+{
+    const bool actif = (ui->SWModules->currentIndex() == PAGE_RENDEZVOUS)
+                       && ui->frameDetailsRdv->isVisible()
+                       && m_detailsRdv.getId() > 0;
+    envoyerArduino(actif ? "RDV;ON" : "RDV;OFF");
+}
+
+void GPetManager::traiterArduinoRdv(const QString &trame)
+{
+    const QStringList p = trame.split(';');
+    if (p.size() != 3 || p[1] != "CLIC")
+        return;
+
+    const int id = m_detailsRdv.getId();
+    if (id <= 0) {                      // aucun rendez-vous ouvert : la carte se désarme
+        envoyerArduino("RDV;OFF");
+        return;
+    }
+
+    const int clics = p[2].toInt();
+    const QString nouveau = Rendezvous::statutSelonClics(m_detailsRdv.getMotif(), clics);
+
+    Rendezvous rdv;
+    if (!rdv.changerStatut(id, nouveau)) {
+        QMessageBox::warning(this, "Carte Rendez-vous", rdv.erreur());
+        return;
+    }
+
+    rafraichirRdv();                    // la liste reprend le nouveau statut
+    if (ui->frameCalendrierRdv->isVisible()) {
+        // le calendrier aussi, sans que le changement de sélection
+        // ne relance l'affichage des détails
+        QSignalBlocker verrou(ui->tableCalendrierRdv);
+        afficherCalendrierRdv();
+    }
+    afficherDetailsRdv(id);             // le cadre affiche la nouvelle pastille
+
+    statusBar()->showMessage(QString("Carte Rendez-vous : %1 clic(s), %2 passe en « %3 »")
+                                 .arg(clics)
+                                 .arg(Rendezvous::formaterId(id), nouveau),
+                             6000);
+}
+
+// =====================================================================
+// === MODULE STOCK : demi-scenario Arduino (clavier 4x4) ==============
+// =====================================================================
+//  PROD;id;nom;type;quantite;seuil;prix;dateJJMMAAAA;emplacement -> INSERT dans STOCK
+//  CHERCHE;id                                                    -> SELECT dans STOCK
+//  Reponses : OK | ALERTE | ERR;message | INFO;nom;quantite | INCONNU
+void GPetManager::traiterArduinoStock(const QString &trame)
+{
+    const QStringList p = trame.split(';');
+
+    // ---------- Recherche par Id (touche B) : SELECT ----------
+    if (p[0] == "CHERCHE" && p.size() == 2) {
+        Produit prod;
+        if (prod.chargerParId(p[1].toInt())) {
+            // l'ecran LCD n'affiche pas les accents
+            QString nom = prod.getNom().normalized(QString::NormalizationForm_D);
+            nom.remove(QRegularExpression("[^\\x00-\\x7F]"));
+            envoyerArduino("INFO;" + nom.left(16) + ";" + QString::number(prod.getQuantite()));
+        } else {
+            envoyerArduino("INCONNU");
+        }
+        return;
+    }
+
+    // ---------- Ajout d'un produit livre (touche A) : INSERT ----------
+    if (p[0] != "PROD" || p.size() != 9) {
+        envoyerArduino("ERR;Trame invalide");
+        return;
+    }
+
+    // Type tape au clavier : 1, 2, 3 -> categorie de la table STOCK
+    const QStringList cats = Produit::categories();   // Alimentation, Médicament, Équipement
+    const int numero = p[3].toInt();
+    const QString categorie = (numero >= 1 && numero <= cats.size()) ? cats[numero - 1] : QString();
+
+    Produit prod(p[1].toInt(), p[2], categorie, p[4].toInt(), p[5].toInt(),
+                 p[6].toDouble(), QDate::fromString(p[7], "ddMMyyyy"), p[8]);
+
+    // Meme controle de saisie que le formulaire
+    const QStringList erreurs = prod.controleSaisie(true);
+    if (!erreurs.isEmpty()) {
+        qDebug() << "Saisie Arduino refusee :" << erreurs;
+        envoyerArduino("ERR;Saisie invalide");
+        return;
+    }
+    if (Ptmp.existe(prod.getIdProduit())) { envoyerArduino("ERR;Id existe deja");  return; }
+    if (Ptmp.nomExiste(prod.getNom(), 0)) { envoyerArduino("ERR;Nom existe deja"); return; }
+
+    if (!prod.ajouter()) {                                 // INSERT dans la BD
+        qDebug() << "Erreur BD :" << prod.derniereErreur();
+        envoyerArduino("ERR;Echec BD");
+        return;
+    }
+
+    rafraichir();                                          // le tableau du stock se met a jour
+
+    if (prod.getQuantite() <= prod.getSeuilMin()) {
+        envoyerArduino("ALERTE");                          // ecran : "! Sous le seuil"
+        verifierStock(true);                               // metier 1 : alerte e-mail
+    } else {
+        envoyerArduino("OK");                              // ecran : "Produit ajoute"
+    }
+}
+
+// =====================================================================
+// === MODULE ANIMAUX : scenario Arduino (capteur de temperature DHT11) =
+// =====================================================================
+//  Arduino -> Qt : TEMP;temperature;humidite     (valeur brute du DHT11, toutes les 2 s)
+//                  TEMP;ERR                      (capteur illisible)
+//  Qt -> Arduino : TEMP;READ                     (mesure immediate)
+//                  TEMP;ETAT;NORMALE|FIEVRE|HYPOTHERMIE|OFF   (LED de la carte)
+//  La carte ne decide rien : seuils, etat selon l'espece et UPDATE Oracle sont dans la fenetre Temperature.
+//  Les mesures ne sont utilisees que si cette fenetre est ouverte en mode Arduino.
+void GPetManager::traiterArduinoTemp(const QString &trame)
+{
+    if (m_dlgTemp.isNull()) return;                        // aucune fenetre Temperature ouverte : on ignore
+
+    const QStringList p = trame.split(';');
+    if (p.size() == 2 && p[1] == "ERR") { m_dlgTemp->arduinoErreur(); return; }
+
+    if (p.size() != 3) { qDebug() << "Trame TEMP invalide :" << trame; return; }
+    bool okT = false, okH = false;
+    const double temp = p[1].toDouble(&okT);
+    const double hum  = p[2].toDouble(&okH);
+    if (!okT || !okH) { qDebug() << "Trame TEMP illisible :" << trame; return; }
+
+    m_dlgTemp->recevoirArduino(temp, hum);                 // l'etat (Normale / Fievre / Hypothermie) est calcule ici, selon l'espece
+}

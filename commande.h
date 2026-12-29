@@ -23,6 +23,37 @@ struct EmployeChoix
     QString libelle;          // ex. « E003 - Ben Ali Sami »
 };
 
+/* Fournisseur retrouvé à partir du nom saisi dans le formulaire.
+ * id vaut 0 quand la saisie ne désigne pas un seul fournisseur. */
+struct FournisseurTrouve
+{
+    int id = 0;
+    QString nom;              // nom complet tel qu'il est enregistré en base
+    QString typeProduit;      // catégorie vendue : Alimentation | Médicament | Équipement
+};
+
+/* Un produit proposé dans la liste déroulante « Produit » du formulaire.
+ *
+ * La liste vient du CATALOGUE du fournisseur (table PRODUIT_FOURNISSEUR) et non
+ * du stock : c'est le fournisseur qui décide de ce qu'il vend et à quel prix.
+ *
+ * Deux prix, à ne surtout pas confondre :
+ *   prixAchat : prix de gros du fournisseur, ce que la clinique PAIE.
+ *               C'est lui, et lui seul, qui part dans LIGNE_CMD.PRIXUNITAIRE.
+ *   prixVente : STOCK.PRIXUNITAIRE, ce que la clinique FAIT PAYER au client.
+ *               Indicatif seulement : une commande ne l'utilise jamais. */
+struct ProduitChoix
+{
+    int id = 0;               // IDPRODUIT : le produit, dans STOCK comme dans la ligne
+    int idCatalogue = 0;      // PRODUIT_FOURNISSEUR.IDPRODFOURN : la ligne du catalogue
+    QString libelle;          // ex. « P003 - Vaccin CHPP »
+    QString libelleAvecPrix;  // ex. « P003 - Vaccin CHPP — 32.400 TND »
+    QString nom;              // nom seul, pour l'affichage des détails
+    QString categorie;        // Alimentation | Médicament | Équipement
+    double prixAchat = 0.0;   // prix de gros : celui de la commande
+    double prixVente = 0.0;   // prix de vente au client : indicatif
+};
+
 /* Un mois de l'histogramme de fréquence : « 11/2026 » -> 4 commandes. */
 struct MoisCommande
 {
@@ -86,10 +117,31 @@ private:
     int quantite = 0;
     QString nomFournisseur;       // saisi par l'utilisateur ; converti en idFournisseur
     QString nomEmploye;           // rempli par charger() (jointure sur EMPLOYE), pour l'affichage
+
+    /* ---- Ligne de commande (table LIGNE_CMD) ----
+     * Une commande = une ligne : le produit commandé, sa quantité et son prix.
+     * Le prix est une PHOTOGRAPHIE du prix du produit au moment de la commande :
+     * il est recopié depuis STOCK à l'enregistrement, puis ne bouge plus. C'est ce
+     * qui permet de rééditer le PDF d'une vieille commande avec le bon montant,
+     * même si le produit a changé de prix depuis. */
+    int idProduit = 0;            // LIGNE_CMD.IDPRODUIT
+    double prixUnitaire = 0.0;    // LIGNE_CMD.PRIXUNITAIRE : PRIX D'ACHAT, pas le prix de vente
+    double prixTotal = 0.0;       // LIGNE_CMD.PRIXTOTAL : colonne virtuelle, calculée par Oracle
+    QString nomProduit;           // rempli par charger() (jointure sur STOCK), pour l'affichage
+
     mutable QString m_erreur;
 
-    // ---- Méthode interne (réservée à la classe) ----
+    // ---- Méthodes internes (réservées à la classe) ----
     static QString messageSql(const QString &texteErreur);
+    /* Retrouve le fournisseur à partir du nom saisi : correspondance exacte d'abord,
+     * puis début de nom lorsqu'il ne désigne qu'un seul fournisseur
+     * (« PharmaVet » -> « PharmaVet Tunisie »). « nbTrouves » vaut 0, 1, ou le
+     * nombre de fournisseurs correspondants quand la saisie est ambiguë. */
+    static FournisseurTrouve chercherFournisseur(const QString &nom, int &nbTrouves);
+    // Écrit (ou réécrit) la ligne LIGNE_CMD de cette commande
+    bool enregistrerLigne();
+    // MONTANTTOTAL = SUM(PRIXTOTAL) des lignes de la commande
+    static bool majMontantTotal(int idCommande);
 
     /* ==============================================================
      *  MÉTIER AVANCÉ : PRÉDICTION — calcul interne
@@ -149,6 +201,11 @@ public:
     int getQuantite() const { return quantite; }
     QString getNomFournisseur() const { return nomFournisseur; }
     QString getNomEmploye() const { return nomEmploye; }         // rempli par charger()
+    // ---- Ligne de commande ----
+    int getIdProduit() const { return idProduit; }
+    double getPrixUnitaire() const { return prixUnitaire; }      // prix d'achat de la ligne
+    double getPrixTotal() const { return prixTotal; }            // quantité × prix d'achat
+    QString getNomProduit() const { return nomProduit; }         // rempli par charger()
 
     // ---- Setters ----
     void setId(int id) { this->id = id; }
@@ -160,6 +217,8 @@ public:
     void setIdEmploye(int e) { this->idEmploye = e; }
     void setQuantite(int q) { this->quantite = q; }
     void setNomFournisseur(QString n) { this->nomFournisseur = n; }
+    void setIdProduit(int p) { this->idProduit = p; }
+    void setPrixUnitaire(double p) { this->prixUnitaire = p; }
 
     // ---- Fonctionnalités de base relatives à l'entité Commande (CRUD) ----
     bool ajouter();                 // Create
@@ -190,6 +249,53 @@ public:
     static QList<EmployeChoix> employesDisponibles();            // pour remplir la liste déroulante
     static bool employeExiste(int idEmploye);
     static QString formaterIdEmploye(int idEmploye);             // 3 -> « E003 »
+
+    /* ==================================================================
+     *  LIGNE DE COMMANDE : le produit commandé et son prix (table LIGNE_CMD)
+     *
+     *  Commander, c'est ACHETER au fournisseur. Le prix d'une ligne est donc le
+     *  prix de gros que ce fournisseur pratique pour ce produit, lu dans son
+     *  catalogue (PRODUIT_FOURNISSEUR), et non le prix auquel la clinique revend
+     *  ensuite le produit au client (STOCK.PRIXUNITAIRE).
+     *
+     *  Le même produit peut être proposé par plusieurs fournisseurs à des prix
+     *  différents : le prix appartient au couple (fournisseur, produit).
+     *
+     *  STOCK et PRODUIT_FOURNISSEUR appartiennent aux autres modules :
+     *  on les lit, on ne les modifie jamais.
+     * ================================================================== */
+    // Catégorie vendue par le fournisseur ; chaîne vide si le fournisseur est inconnu
+    static QString typeProduitFournisseur(const QString &nomFournisseur);
+    // Noms des fournisseurs, pour la complétion du champ de saisie
+    static QStringList nomsFournisseurs();
+    /* Catalogue du fournisseur : ce qu'il vend, et à quel prix de gros.
+     * Liste vide si le nom ne désigne pas un fournisseur, ou s'il n'a rien au catalogue. */
+    static QList<ProduitChoix> produitsDuFournisseur(const QString &nomFournisseur);
+    /* Prix de gros pratiqué par ce fournisseur pour ce produit.
+     * -1 signifie « ce produit n'est pas au catalogue de ce fournisseur ». */
+    static double prixAchatFournisseur(int idFournisseur, int idProduit);
+    static QString nomProduitStock(int idProduit);               // libellé seul, vide si inconnu
+    static QString formaterIdProduit(int idProduit);             // 3 -> « P003 »
+
+    /* ==================================================================
+     *  ARDUINO : l'écran LCD du module Commandes (HD44780, 16 x 2)
+     *
+     *  L'écran n'appartient à la page Commandes que tant qu'elle est ouverte :
+     *    - à l'ouverture, il affiche le nombre total de commandes livrées,
+     *      compté par la base de données ;
+     *    - à chaque clic sur une commande LIVRÉE, il montre ses informations,
+     *      deux par page, trois secondes par page, puis revient au total ;
+     *    - en quittant la page, il repasse la main aux autres modules.
+     *
+     *  L'afficheur ne connaît ni les accents ni les lignes de plus de seize
+     *  caractères : les lignes sont donc préparées ici, où elles peuvent être
+     *  vérifiées, et le programme de la carte n'a plus qu'à les afficher.
+     * ================================================================== */
+    static int nombreLivrees();                        // -1 si la requête échoue
+    static QString ligneLcd(const QString &texte);     // sans accent ni « ; », 16 caractères max
+    static QString messageArduinoTotal();              // « CMD;TOT;ligne1;ligne2 »
+    // « CMD;DET;l1;…;l6 » ; chaîne vide si la commande n'existe pas ou n'est pas livrée
+    static QString messageArduinoDetail(int idCommande);
 
     /* ==================================================================
      *  MÉTIER AVANCÉ : PRÉDICTION

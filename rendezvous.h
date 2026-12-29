@@ -159,6 +159,26 @@ public:
     /* Vrai si ce rendez-vous peut être déplacé (ni annulé, ni terminé).
      * La fenêtre s'en sert pour interdire le glissement à la source. */
     static bool deplacable(const QString &statut);
+
+    /* ==================================================================
+     *  MÉTIER : CHANGEMENT DE STATUT DEPUIS LA CARTE ARDUINO
+     *
+     *  La carte ne décide de rien : elle compte les appuis sur son
+     *  bouton et envoie leur nombre. Le statut obtenu dépend de ce
+     *  nombre ET du motif du rendez-vous, car tous les motifs
+     *  n'ouvrent pas les mêmes suites : une urgence ne repasse jamais
+     *  « En attente ».
+     * ================================================================== */
+    // Statuts que le motif autorise, dans l'ordre où les clics les parcourent
+    static QStringList statutsAutorises(const QString &motif);
+
+    /* n clics -> le n-ième statut autorisé par ce motif (le comptage
+     * reboucle au-delà du dernier). Chaîne vide si n <= 0. */
+    static QString statutSelonClics(const QString &motif, int nbClics);
+
+    /* Enregistre le nouveau statut. Refuse et renseigne erreur() si le
+     * rendez-vous est déjà clos (terminé ou annulé). */
+    bool changerStatut(int idRdv, const QString &nouveauStatut);
 };
 
 // =====================================================================

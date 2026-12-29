@@ -18,7 +18,8 @@
 #include "commande.h"
 #include "fournisseur.h"
 #include "rendezvous.h"
-#include "animal.h"              // module Animaux : classe Animal + widgets (ClickableFrame, DonutChart, LineChart, GaugeWidget, InbreedingBar)
+#include "animal.h"              // module Animaux : classe Animal + widgets (ClickableFrame, DonutChart, LineChart, GaugeWidget, température, carnet de santé)
+#include "arduino.h"             // Arduino (atelier 4) : classe commune à tous les modules
 
 class QLabel;
 class QPushButton;
@@ -93,6 +94,9 @@ private slots:
     void afficherTableau();                     // Read
     void afficherNotifications();
 
+    // ---- Arduino (commun) : réception des données de la carte ----
+    void lireArduino();
+
     // =====================================================================
     // === MODULE ANIMAUX ==================================================
     // =====================================================================
@@ -113,8 +117,10 @@ private slots:
     void filtrerParStatut(int index);          // 0 = tous, 1 = bonne santé, 2 = surveillance
     void exporterRapportPdf();
     void traiterQuestionIA();
-    // ---- Généalogie / alertes ----
-    void ouvrirArbre();
+    // ---- Température / carnet de santé / alertes ----
+    void ouvrirTemperature();
+    void ouvrirCarnet();
+    void ouvrirRation();
     void ouvrirAlertes();
     void majAlertes();
 
@@ -161,6 +167,8 @@ private slots:
     void on_btnPredictionCommande_clicked();
     void on_btnFermerPredictionCommande_clicked();
     void on_btnActualiserPredictionCommande_clicked();
+    // ---- Ligne de commande : le produit choisi fixe le prix unitaire ----
+    void on_cmbProduitCommande_currentIndexChanged(int index);
     // L'indicateur de risque suit la saisie du formulaire
     void on_txtFournisseurCommande_textChanged(const QString &texte);
     void on_txtQuantiteCommande_textChanged(const QString &texte);
@@ -230,6 +238,14 @@ private:
     // Graphique dessiné (QPainter) dans un QLabel
     QLabel *graphCategories = nullptr;
     QList<double> categoriesNombres;
+
+    // ---- Arduino (atelier 4) : un seul objet partagé par tous les modules ----
+    Arduino A;
+    QByteArray bufferArduino;
+    void envoyerArduino(const QString &message);       // OUTPUT : Qt -> Arduino
+    void traiterArduinoStock(const QString &trame);    // demi-scénario Stock (clavier)
+    void traiterArduinoRdv(const QString &trame);      // demi-scénario Rendez-vous (bouton)
+    void armerArduinoRdv();                            // bouton actif seulement si un RDV est ouvert
 
     // Configuration
     void configurerNavigation();
@@ -320,6 +336,7 @@ private:
     QLabel *m_gaugeCaption = nullptr;
     QLabel *m_insights = nullptr;
     QLineEdit *m_aiInput = nullptr;
+    QPushButton *m_aiBtn = nullptr;          // bouton « Demander » de PetAI Ask (désactivé pendant l'appel IA)
     QLabel *m_aiResponseLbl = nullptr;
 
     // ---- panneau détail (fiche animal) ----
@@ -334,8 +351,8 @@ private:
     QLabel *m_dPoids = nullptr;
     QLabel *m_dAge = nullptr;
     QLabel *m_dDesc = nullptr;
-    InbreedingBar *m_dConsang = nullptr;     // jauge de consanguinité (fiche animal)
-    QLabel *m_dConsangTxt = nullptr;
+    QLabel *m_dScore = nullptr;              // score de santé intelligent
+    QLabel *m_dTemp = nullptr;               // dernière température mesurée (fiche animal)
 
     // ---- formulaire ----
     QFrame *m_form = nullptr;
@@ -349,8 +366,6 @@ private:
     QDateEdit *m_fDate = nullptr;
     QDoubleSpinBox *m_fPoids = nullptr;
     QTextEdit *m_fDesc = nullptr;
-    QComboBox *m_fPere = nullptr;
-    QComboBox *m_fMere = nullptr;
     QPushButton *m_btnSave = nullptr;
 
     // Page Animaux : construction de l'interface
@@ -367,11 +382,14 @@ private:
     void applyStyleAnimaux();
     void showPage(int index);                  // 0 = liste, 1 = statistiques
 
+    // ---- Arduino (module Animaux) : trames  TEMP;temp;hum  /  TEMP;ERR ----
+    QPointer<TemperatureDialog> m_dlgTemp;      // fenêtre Température ouverte (nullptr sinon)
+    void traiterArduinoTemp(const QString &trame);
+
     // Page Animaux : données / logique
     void chargerAnimaux();                     // lit la base Oracle -> m_animals
     void refreshTable();
     void showDetail(int index);
-    void remplirParents(const QString &exclure = QString());   // combos Père / Mère du formulaire
     void clearDetail();
     int  indexOf(const QString &id) const;
     int  currentIndex() const;
@@ -458,7 +476,11 @@ private:
     void rafraichirCommandes();                  // recharge le tableau
     void afficherStatistiquesCommandes();        // métier : remplit le panneau des statistiques
     void exporterStatistiquesCommandes();        // export PDF (figures comprises)
+    void exporterCommandePdf(int id);            // export PDF d'une commande (bouton ou icône du tableau)
+    void majArduinoCommandes();                  // Arduino : total des commandes livrées sur l'écran LCD
     void remplirListeEmployesCommande();         // liste déroulante « Employé » du formulaire
+    void remplirListeProduitsCommande();         // liste « Produit » : catalogue du fournisseur
+    void majPrixCommande();                      // affiche le prix d'achat du produit choisi
     void viderFormulaireCommande();
     void fermerFormulaireCommande();
     void ouvrirEditionCommande(int id);

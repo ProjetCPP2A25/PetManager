@@ -22,18 +22,36 @@
 -- ---------------------------------------------------------------------
 --  ANIMAL (IdAnimal, Photo, Nom, Espece, Race, Sexe, DateNaissance, Poids, Description)
 -- ---------------------------------------------------------------------
+--  + Statut et attributs de suivi sante du module Animaux (aucune table en plus) :
+--    TEMPERATURE, ETATTEMP, DATETEMP   : derniere temperature mesuree, son etat, sa date
+--    DATEVACCIN, DATERAPPELVACCIN      : dernier vaccin et date du prochain rappel
+--    DATEVERMIFUGE                     : dernier vermifuge
+--    EMAILPROPRIO                      : email du proprietaire (alertes et rappels)
+-- ---------------------------------------------------------------------
 CREATE TABLE ANIMAL (
-    IDANIMAL        NUMBER(8)       CONSTRAINT PK_ANIMAL PRIMARY KEY,
-    PHOTO           VARCHAR2(255),
-    NOM             VARCHAR2(50)    CONSTRAINT NN_ANIMAL_NOM NOT NULL,
-    ESPECE          VARCHAR2(30)    CONSTRAINT NN_ANIMAL_ESPECE NOT NULL,
-    RACE            VARCHAR2(50),
-    SEXE            VARCHAR2(10),
-    DATENAISSANCE   DATE,
-    POIDS           NUMBER(6,2),
-    DESCRIPTION     VARCHAR2(500),
-    CONSTRAINT CK_ANIMAL_SEXE  CHECK (SEXE IN (UNISTR('M\00E2le'), 'Femelle')),
-    CONSTRAINT CK_ANIMAL_POIDS CHECK (POIDS > 0)
+    IDANIMAL         NUMBER(8)       CONSTRAINT PK_ANIMAL PRIMARY KEY,
+    PHOTO            VARCHAR2(255),
+    NOM              VARCHAR2(50)    CONSTRAINT NN_ANIMAL_NOM NOT NULL,
+    ESPECE           VARCHAR2(30)    CONSTRAINT NN_ANIMAL_ESPECE NOT NULL,
+    RACE             VARCHAR2(50),
+    SEXE             VARCHAR2(10),
+    DATENAISSANCE    DATE,
+    POIDS            NUMBER(6,2),
+    DESCRIPTION      VARCHAR2(500),
+    STATUT           VARCHAR2(20),
+    TEMPERATURE      NUMBER(4,2),
+    ETATTEMP         VARCHAR2(12),
+    DATETEMP         DATE,
+    DATEVACCIN       DATE,
+    DATERAPPELVACCIN DATE,
+    DATEVERMIFUGE    DATE,
+    EMAILPROPRIO     VARCHAR2(100),
+    CONSTRAINT CK_ANIMAL_SEXE   CHECK (SEXE IN (UNISTR('M\00E2le'), 'Femelle')),
+    CONSTRAINT CK_ANIMAL_POIDS  CHECK (POIDS > 0),
+    CONSTRAINT CK_ANIMAL_STATUT CHECK (STATUT IS NULL OR STATUT = 'Surveillance' OR STATUT LIKE 'En bonne sant_'),
+    CONSTRAINT CK_ANIMAL_TEMP   CHECK (TEMPERATURE IS NULL OR TEMPERATURE BETWEEN 20 AND 50),
+    CONSTRAINT CK_ANIMAL_ETATT  CHECK (ETATTEMP IS NULL OR ETATTEMP IN ('Normale', 'Fievre', 'Hypothermie')),
+    CONSTRAINT CK_ANIMAL_RAPPEL CHECK (DATERAPPELVACCIN IS NULL OR DATEVACCIN IS NULL OR DATERAPPELVACCIN >= DATEVACCIN)
 );
 
 -- ---------------------------------------------------------------------

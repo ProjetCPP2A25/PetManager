@@ -961,7 +961,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
              <number>0</number>
             </property>
             <item>
-             <layout class="QVBoxLayout" name="layoutGaucheRdv" stretch="1,0">
+             <layout class="QVBoxLayout" name="layoutGaucheRdv" stretch="1,0,0,0">
               <property name="spacing">
                <number>16</number>
               </property>
@@ -1383,6 +1383,19 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                  </item>
                 </layout>
                </widget>
+              </item>
+              <item>
+               <spacer name="spacerBasGaucheRdv">
+                <property name="orientation">
+                 <enum>Qt::Orientation::Vertical</enum>
+                </property>
+                <property name="sizeHint" stdset="0">
+                 <size>
+                  <width>20</width>
+                  <height>0</height>
+                 </size>
+                </property>
+               </spacer>
               </item>
              </layout>
             </item>
@@ -3836,13 +3849,21 @@ QLabel#lblStatsSousTitre0Commande, QLabel#lblStatsSousTitre1Commande {
 QLabel#lblStatsResumeCommande, QLabel#lblStatsFrequenceCommande, QLabel#lblStatsPeriodeCommande {
     color: #44585C; font-size: 12px; }
 QLabel#lblChamp0Commande, QLabel#lblChamp1Commande, QLabel#lblChamp2Commande,
-QLabel#lblChamp3Commande, QLabel#lblChamp4Commande, QLabel#lblChamp5Commande {
+QLabel#lblChamp3Commande, QLabel#lblChamp4Commande, QLabel#lblChamp5Commande,
+QLabel#lblChamp6Commande, QLabel#lblChamp7Commande {
     color: #6B8080; font-size: 12px; border: none; background: transparent; }
+/* prix unitaire : champ non saisissable, meme aspect que le statut du module Stock */
+QLineEdit#txtPrixCommande {
+    background: #F4F7F7; color: #17363A; font-weight: bold;
+    border: 1px solid #D5E0E0; border-radius: 6px; padding: 0 10px;
+    font-size: 13px; min-height: 30px; }
 QLabel#lblDetCle0Commande, QLabel#lblDetCle1Commande, QLabel#lblDetCle2Commande, QLabel#lblDetCle3Commande,
-QLabel#lblDetCle4Commande, QLabel#lblDetCle5Commande, QLabel#lblDetCle6Commande, QLabel#lblDetCle7Commande {
+QLabel#lblDetCle4Commande, QLabel#lblDetCle5Commande, QLabel#lblDetCle6Commande, QLabel#lblDetCle7Commande,
+QLabel#lblDetCle8Commande, QLabel#lblDetCle9Commande {
     color: #6B8080; font-size: 13px; border: none; background: transparent; }
 QLabel#lblDetVal0Commande, QLabel#lblDetVal1Commande, QLabel#lblDetVal2Commande,
-QLabel#lblDetVal4Commande, QLabel#lblDetVal5Commande, QLabel#lblDetVal6Commande, QLabel#lblDetVal7Commande {
+QLabel#lblDetVal4Commande, QLabel#lblDetVal5Commande, QLabel#lblDetVal6Commande, QLabel#lblDetVal7Commande,
+QLabel#lblDetVal8Commande, QLabel#lblDetVal9Commande {
     color: #17363A; font-size: 13px; font-weight: bold; border: none; background: transparent; }
 
 /* boutons */
@@ -4046,7 +4067,7 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
              <number>0</number>
             </property>
             <item>
-             <layout class="QVBoxLayout" name="layoutGaucheCommande" stretch="1,0">
+             <layout class="QVBoxLayout" name="layoutGaucheCommande" stretch="1,0,0">
               <property name="spacing">
                <number>16</number>
               </property>
@@ -4089,13 +4110,13 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                 <property name="minimumSize">
                  <size>
                   <width>0</width>
-                  <height>230</height>
+                  <height>296</height>
                  </size>
                 </property>
                 <property name="maximumSize">
                  <size>
                   <width>16777215</width>
-                  <height>230</height>
+                  <height>296</height>
                  </size>
                 </property>
                 <layout class="QVBoxLayout" name="layoutFrameDetailsCommande">
@@ -4271,6 +4292,34 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                      </property>
                     </widget>
                    </item>
+                   <item row="4" column="0">
+                    <widget class="QLabel" name="lblDetCle8Commande">
+                     <property name="text">
+                      <string>Produit</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="4" column="1">
+                    <widget class="QLabel" name="lblDetVal8Commande">
+                     <property name="text">
+                      <string/>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="4" column="3">
+                    <widget class="QLabel" name="lblDetCle9Commande">
+                     <property name="text">
+                      <string>Prix unitaire (achat)</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="4" column="4">
+                    <widget class="QLabel" name="lblDetVal9Commande">
+                     <property name="text">
+                      <string/>
+                     </property>
+                    </widget>
+                   </item>
                    <item row="0" column="2">
                     <spacer name="spacerDetCommande">
                      <property name="orientation">
@@ -4287,8 +4336,14 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                      </property>
                     </spacer>
                    </item>
-                   <item row="4" column="0" colspan="2">
+                   <item row="5" column="0" colspan="2">
                     <widget class="QPushButton" name="btnFermerDetailsCommande">
+                     <property name="minimumSize">
+                      <size>
+                       <width>0</width>
+                       <height>34</height>
+                      </size>
+                     </property>
                      <property name="maximumSize">
                       <size>
                        <width>150</width>
@@ -4303,8 +4358,14 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                      </property>
                     </widget>
                    </item>
-                   <item row="4" column="3" colspan="2">
+                   <item row="5" column="3" colspan="2">
                     <widget class="QPushButton" name="btnExporterCommande">
+                     <property name="minimumSize">
+                      <size>
+                       <width>0</width>
+                       <height>34</height>
+                      </size>
+                     </property>
                      <property name="maximumSize">
                       <size>
                        <width>150</width>
@@ -4336,6 +4397,19 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                  </item>
                 </layout>
                </widget>
+              </item>
+              <item>
+               <spacer name="spacerBasGaucheCommande">
+                <property name="orientation">
+                 <enum>Qt::Orientation::Vertical</enum>
+                </property>
+                <property name="sizeHint" stdset="0">
+                 <size>
+                  <width>20</width>
+                  <height>0</height>
+                 </size>
+                </property>
+               </spacer>
               </item>
              </layout>
             </item>
@@ -4498,6 +4572,43 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none;
                                         <widget class="QLineEdit" name="txtFournisseurCommande">
                                          <property name="placeholderText">
                                           <string>Entrer le nom du fournisseur</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLabel" name="lblChamp6Commande">
+                                         <property name="text">
+                                          <string>Produit</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QComboBox" name="cmbProduitCommande">
+                                         <property name="toolTip">
+                                          <string>Produits de la catégorie vendue par le fournisseur (table STOCK)</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLabel" name="lblChamp7Commande">
+                                         <property name="text">
+                                          <string>Prix unitaire (achat)</string>
+                                         </property>
+                                        </widget>
+                                       </item>
+                                       <item>
+                                        <widget class="QLineEdit" name="txtPrixCommande">
+                                         <property name="readOnly">
+                                          <bool>true</bool>
+                                         </property>
+                                         <property name="focusPolicy">
+                                          <enum>Qt::FocusPolicy::NoFocus</enum>
+                                         </property>
+                                         <property name="placeholderText">
+                                          <string>Choisissez un produit</string>
+                                         </property>
+                                         <property name="toolTip">
+                                          <string>Prix du produit, recopié dans la ligne de commande à l'enregistrement</string>
                                          </property>
                                         </widget>
                                        </item>

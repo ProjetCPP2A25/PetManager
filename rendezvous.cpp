@@ -854,3 +854,78 @@ bool Rendezvous::replanifier(int idRdv, const QDate &nouvelleDate)
     }
     return true;
 }
+
+/* ==================================================================
+ *  MÉTIER : CHANGEMENT DE STATUT DEPUIS LA CARTE ARDUINO
+ *
+ *  Le bouton de la carte compte les appuis ; c'est ici que le nombre
+ *  d'appuis devient un statut. Le résultat dépend aussi du motif :
+ *  un rendez-vous d'urgence ne peut pas être remis « En attente »,
+ *  ses trois seules suites sont confirmé, terminé ou annulé.
+ *
+ *      motif ordinaire   1 clic -> Confirmé    3 clics -> Terminé
+ *                        2 clics -> En attente 4 clics -> Annulé
+ *      motif Urgence     1 clic -> Confirmé    3 clics -> Annulé
+ *                        2 clics -> Terminé
+ * ================================================================== */
+QStringList Rendezvous::statutsAutorises(const QString &motif)
+{
+    if (motif.trimmed() == QString::fromUtf8("Urgence"))
+        return {QString::fromUtf8("Confirmé"),
+                QString::fromUtf8("Terminé"),
+                QString::fromUtf8("Annulé")};
+
+    return {QString::fromUtf8("Confirmé"),
+            QString::fromUtf8("En attente"),
+            QString::fromUtf8("Terminé"),
+            QString::fromUtf8("Annulé")};
+}
+
+QString Rendezvous::statutSelonClics(const QString &motif, int nbClics)
+{
+    const QStringList choix = statutsAutorises(motif);
+    if (nbClics <= 0 || choix.isEmpty())
+        return QString();
+    // au-delà du dernier statut, le comptage reboucle sur le premier
+    return choix.at((nbClics - 1) % choix.size());
+}
+
+bool Rendezvous::changerStatut(int idRdv, const QString &nouveauStatut)
+{
+    m_erreur.clear();
+
+    if (nouveauStatut.isEmpty()) {
+        m_erreur = "Aucun statut ne correspond à ce nombre de clics.";
+        return false;
+    }
+    if (!statutsDisponibles().contains(nouveauStatut)) {
+        m_erreur = "Statut inconnu : " + nouveauStatut;
+        return false;
+    }
+    if (!charger(idRdv))            // charger() renseigne déjà m_erreur
+        return false;
+
+    /* Un rendez-vous terminé ou annulé est clos : le bouton de la carte
+     * ne doit pas le rouvrir. C'est la règle qui interdit déjà de le
+     * déplacer dans le calendrier. */
+    if (!deplacable(statut)) {
+        m_erreur = QString("Le rendez-vous %1 est « %2 » : son statut n'est plus modifiable.")
+                       .arg(formaterId(idRdv), statut);
+        return false;
+    }
+
+    QSqlQuery q;
+    q.prepare("UPDATE RENDEZVOUS SET STATUT = :statut WHERE IDRDV = :id");
+    q.bindValue(":statut", nouveauStatut);
+    q.bindValue(":id", idRdv);
+    if (!q.exec()) {
+        m_erreur = messageSql(q.lastError().text());
+        return false;
+    }
+    if (q.numRowsAffected() == 0) {
+        m_erreur = "Rendez-vous introuvable (il a peut-être été supprimé).";
+        return false;
+    }
+    statut = nouveauStatut;         // l'objet reste cohérent avec la base
+    return true;
+}

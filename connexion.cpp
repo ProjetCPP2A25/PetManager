@@ -19,15 +19,18 @@ Connexion& Connexion::createInstance()
 
 bool Connexion::createConnection()
 {
-    db.setDatabaseName("PetManager");        // source de données ODBC (commune au groupe)
+    if (db.isOpen())
+        return true;                         // deja ouverte (tous les modules partagent la meme)
+
+    db.setDatabaseName("PetManager");        // source de donnees ODBC (commune au groupe)
     db.setUserName("petmanager");            // utilisateur Oracle commun
     db.setPassword("0000");                  // mot de passe Oracle commun
 
     if (db.open()) {
-        qDebug() << "Connexion établie";
+        qDebug() << "Connexion etablie";
         return true;
     }
-    qDebug() << "Échec de la connexion :" << db.lastError().text();
+    qDebug() << "Echec de la connexion :" << db.lastError().text();
     return false;
 }
 

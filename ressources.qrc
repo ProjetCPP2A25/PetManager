@@ -61,5 +61,6 @@
         <file>icones/warning_red.png</file>
         <file>icones/pen.png</file>
         <file>icones/delete.png</file>
+        <file>icones/pdf.png</file>
     </qresource>
 </RCC>

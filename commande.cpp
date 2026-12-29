@@ -86,7 +86,10 @@ QString Commande::messageSql(const QString &texteErreur)
     if (texteErreur.contains("ORA-00001"))
         return "Une commande avec cet identifiant existe déjà.";
     if (texteErreur.contains("ORA-02291"))
-        return "Le fournisseur choisi n'existe pas dans la base.";
+        return "Le fournisseur ou le produit choisi n'existe pas dans la base.";
+    if (texteErreur.contains("ORA-00942"))
+        return "Table introuvable : vérifiez que les tables COMMANDE, LIGNE_CMD, STOCK et "
+               "PRODUIT_FOURNISSEUR existent bien dans la base (scripts sql/1 et sql/2).";
     if (texteErreur.contains("ORA-02290"))
         return "Une valeur saisie ne respecte pas les contraintes de la base (statut, dates ou quantité).";
     if (texteErreur.contains("ORA-01400"))
@@ -103,7 +106,6 @@ QString Commande::messageSql(const QString &texteErreur)
 bool Commande::valider(bool creation)
 {
     m_erreur.clear();
-    Q_UNUSED(creation);
 
     if (!dateCommande.isValid()) {
         m_erreur = "La date de commande est invalide (format jj/mm/aaaa).";
@@ -129,30 +131,62 @@ bool Commande::valider(bool creation)
         return false;
     }
 
-    // Le fournisseur est saisi par son nom : on retrouve son identifiant (clé étrangère)
-    QSqlQuery q;
-    q.prepare("SELECT IDFOURNISSEUR FROM FOURNISSEUR WHERE UPPER(NOM) = UPPER(:nom)");
-    q.bindValue(":nom", nomFournisseur.trimmed());
-    if (!q.exec()) {
-        m_erreur = messageSql(q.lastError().text());
-        return false;
-    }
-    int nb = 0;
-    int trouve = 0;
-    while (q.next()) {
-        trouve = q.value(0).toInt();
-        ++nb;
-    }
-    if (nb == 0) {
+    /* Le fournisseur est saisi par son nom : on retrouve son identifiant (clé étrangère).
+     * Un début de nom suffit tant qu'il ne désigne qu'un seul fournisseur, afin que
+     * « PharmaVet » soit accepté pour « PharmaVet Tunisie ». */
+    int nbFournisseurs = 0;
+    const FournisseurTrouve fournisseur = chercherFournisseur(nomFournisseur, nbFournisseurs);
+    if (nbFournisseurs == 0) {
         m_erreur = QString("Aucun fournisseur nommé « %1 » dans la base. "
                            "Ajoutez-le d'abord (module Fournisseurs).").arg(nomFournisseur.trimmed());
         return false;
     }
-    if (nb > 1) {
-        m_erreur = QString("Plusieurs fournisseurs portent le nom « %1 ».").arg(nomFournisseur.trimmed());
+    if (nbFournisseurs > 1) {
+        m_erreur = QString("Plusieurs fournisseurs correspondent à « %1 » : "
+                           "complétez le nom.").arg(nomFournisseur.trimmed());
         return false;
     }
-    idFournisseur = trouve;
+    idFournisseur = fournisseur.id;
+    nomFournisseur = fournisseur.nom;      // on enregistre le nom complet de la base
+
+    /* ---- Ligne de commande : le produit et son prix d'achat ----
+     * Le produit est choisi dans le catalogue du fournisseur. On revérifie ici
+     * qu'il y figure toujours : on ne peut pas acheter à quelqu'un un produit
+     * qu'il ne vend pas. Le prix retenu est son PRIX DE GROS, jamais le prix de
+     * vente au client (STOCK.PRIXUNITAIRE). */
+    if (idProduit <= 0) {
+        m_erreur = "Veuillez choisir un produit.";
+        return false;
+    }
+    const double prixCatalogue = prixAchatFournisseur(idFournisseur, idProduit);
+    if (prixCatalogue < 0.0) {
+        m_erreur = QString("Le produit %1 ne figure pas au catalogue de « %2 ». "
+                           "Choisissez un produit proposé par ce fournisseur.")
+                       .arg(formaterIdProduit(idProduit), fournisseur.nom);
+        return false;
+    }
+    /* À la création, le prix de la ligne est le prix de gros actuel.
+     * À la modification, on conserve le prix déjà enregistré tant que le produit
+     * ne change pas : une commande garde le prix auquel elle a été passée, même
+     * si le fournisseur a revu son tarif depuis. */
+    if (creation) {
+        prixUnitaire = prixCatalogue;
+    } else {
+        QSqlQuery ancienne;
+        ancienne.prepare("SELECT PRIXUNITAIRE FROM LIGNE_CMD "
+                         "WHERE IDCOMMANDE = :cmd AND IDPRODUIT = :produit");
+        ancienne.bindValue(":cmd", id);
+        ancienne.bindValue(":produit", idProduit);
+        prixUnitaire = (ancienne.exec() && ancienne.next()) ? ancienne.value(0).toDouble()
+                                                            : prixCatalogue;
+    }
+    if (prixUnitaire <= 0.0) {
+        m_erreur = QString("Le prix d'achat du produit %1 chez « %2 » est nul : "
+                           "corrigez le catalogue du fournisseur.")
+                       .arg(formaterIdProduit(idProduit), fournisseur.nom);
+        return false;
+    }
+    prixTotal = quantite * prixUnitaire;
 
     // L'employé qui passe la commande est obligatoire
     if (idEmploye <= 0) {
@@ -266,6 +300,327 @@ bool Commande::employeExiste(int idEmploye)
     return q.exec() && q.next() && q.value(0).toInt() > 0;
 }
 
+/* ------------------------------------------------------------------
+ *  LIGNE DE COMMANDE : le produit commandé (table LIGNE_CMD)
+ *
+ *  Le produit vient de la table STOCK, qui appartient au module Stock :
+ *  elle est lue, jamais modifiée. Le lien avec le fournisseur se fait par
+ *  la catégorie : FOURNISSEUR.TYPEPRODUIT == STOCK.CATEGORIE (les deux
+ *  utilisent les mêmes libellés : Alimentation, Médicament, Équipement).
+ * ------------------------------------------------------------------ */
+QString Commande::formaterIdProduit(int idProduit)
+{
+    return idProduit > 0 ? QString("P%1").arg(idProduit, 3, 10, QChar('0')) : QString("—");
+}
+
+/* Colonnes attendues :
+ * 0 IDPRODUIT | 1 NOM | 2 CATEGORIE | 3 PRIXACHAT | 4 PRIXUNITAIRE (vente) | 5 IDPRODFOURN */
+static ProduitChoix produitDepuisRequete(const QSqlQuery &q)
+{
+    ProduitChoix p;
+    p.id = q.value(0).toInt();
+    p.nom = q.value(1).toString().trimmed();
+    p.categorie = q.value(2).toString().trimmed();
+    p.prixAchat = q.value(3).toDouble();
+    p.prixVente = q.value(4).toDouble();
+    p.idCatalogue = q.value(5).toInt();
+    p.libelle = QString("%1 - %2").arg(Commande::formaterIdProduit(p.id), p.nom);
+    // Le prix de gros est affiché dans la liste : l'utilisateur choisit en connaissance de cause
+    p.libelleAvecPrix = QString("%1 — %2 TND").arg(p.libelle, QString::number(p.prixAchat, 'f', 3));
+    return p;
+}
+
+/* Retrouve le fournisseur à partir de ce que l'utilisateur a tapé.
+ * Deux essais : le nom exact, puis le début du nom. Le deuxième essai n'est retenu
+ * que s'il ne désigne qu'un seul fournisseur — sinon on ne devine pas. C'est ce qui
+ * permet à la liste des produits de se remplir avant que le nom soit tapé en entier. */
+FournisseurTrouve Commande::chercherFournisseur(const QString &nom, int &nbTrouves)
+{
+    FournisseurTrouve f;
+    nbTrouves = 0;
+
+    const QString saisi = nom.trimmed();
+    if (saisi.isEmpty())
+        return f;
+
+    // --- 1) Nom exact ---
+    QSqlQuery q;
+    q.prepare("SELECT IDFOURNISSEUR, NOM, TYPEPRODUIT FROM FOURNISSEUR "
+              "WHERE UPPER(NOM) = UPPER(:nom)");
+    q.bindValue(":nom", saisi);
+    if (q.exec()) {
+        while (q.next()) {
+            ++nbTrouves;
+            if (nbTrouves == 1) {
+                f.id = q.value(0).toInt();
+                f.nom = q.value(1).toString().trimmed();
+                f.typeProduit = q.value(2).toString().trimmed();
+            }
+        }
+    }
+    if (nbTrouves == 1)
+        return f;
+    if (nbTrouves > 1)
+        return FournisseurTrouve();              // homonymes : l'appelant lit nbTrouves
+
+    // --- 2) Début de nom ---
+    // Les caractères spéciaux du LIKE sont neutralisés : « 100% » ne doit pas tout remonter
+    QString motif = saisi;
+    motif.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+
+    QSqlQuery q2;
+    q2.prepare("SELECT IDFOURNISSEUR, NOM, TYPEPRODUIT FROM FOURNISSEUR "
+               "WHERE UPPER(NOM) LIKE UPPER(:debut) || '%' ESCAPE '\\'");
+    q2.bindValue(":debut", motif);
+    if (q2.exec()) {
+        while (q2.next()) {
+            ++nbTrouves;
+            if (nbTrouves == 1) {
+                f.id = q2.value(0).toInt();
+                f.nom = q2.value(1).toString().trimmed();
+                f.typeProduit = q2.value(2).toString().trimmed();
+            }
+        }
+    }
+    return (nbTrouves == 1) ? f : FournisseurTrouve();
+}
+
+QString Commande::typeProduitFournisseur(const QString &nomFournisseur)
+{
+    int nbTrouves = 0;
+    return chercherFournisseur(nomFournisseur, nbTrouves).typeProduit;
+}
+
+QStringList Commande::nomsFournisseurs()
+{
+    QStringList noms;
+    QSqlQuery q;
+    if (q.exec("SELECT NOM FROM FOURNISSEUR ORDER BY NOM"))
+        while (q.next())
+            noms << q.value(0).toString().trimmed();
+    return noms;
+}
+
+/* Catalogue du fournisseur : la jointure PRODUIT_FOURNISSEUR -> STOCK donne d'un coup
+ * ce que le fournisseur vend (son catalogue), à quel prix de gros (PRIXACHAT) et sous
+ * quel nom (STOCK.NOM). Plus besoin de filtrer sur la catégorie : le catalogue EST
+ * la liste de ce fournisseur. */
+QList<ProduitChoix> Commande::produitsDuFournisseur(const QString &nomFournisseur)
+{
+    QList<ProduitChoix> liste;
+
+    int nbTrouves = 0;
+    const FournisseurTrouve f = chercherFournisseur(nomFournisseur, nbTrouves);
+    if (f.id <= 0)
+        return liste;                            // pas de fournisseur identifié : pas de liste
+
+    QSqlQuery q;
+    q.prepare("SELECT pf.IDPRODUIT, s.NOM, s.CATEGORIE, pf.PRIXACHAT, "
+              "       NVL(s.PRIXUNITAIRE, 0), pf.IDPRODFOURN "
+              "FROM   PRODUIT_FOURNISSEUR pf "
+              "JOIN   STOCK s ON s.IDPRODUIT = pf.IDPRODUIT "
+              "WHERE  pf.IDFOURNISSEUR = :idf "
+              "ORDER  BY s.NOM");
+    q.bindValue(":idf", f.id);
+    if (q.exec()) {
+        while (q.next())
+            liste.append(produitDepuisRequete(q));
+    }
+    return liste;
+}
+
+/* Prix de gros pratiqué par CE fournisseur pour CE produit.
+ * -1 veut dire « pas à son catalogue » : la commande sera refusée, car on ne peut
+ * pas acheter à quelqu'un un produit qu'il ne vend pas. */
+double Commande::prixAchatFournisseur(int idFournisseur, int idProduit)
+{
+    if (idFournisseur <= 0 || idProduit <= 0)
+        return -1.0;
+    QSqlQuery q;
+    q.prepare("SELECT PRIXACHAT FROM PRODUIT_FOURNISSEUR "
+              "WHERE IDFOURNISSEUR = :idf AND IDPRODUIT = :idp");
+    q.bindValue(":idf", idFournisseur);
+    q.bindValue(":idp", idProduit);
+    if (!q.exec() || !q.next())
+        return -1.0;
+    return q.value(0).toDouble();
+}
+
+QString Commande::nomProduitStock(int idProduit)
+{
+    if (idProduit <= 0)
+        return QString();
+    QSqlQuery q;
+    q.prepare("SELECT NOM FROM STOCK WHERE IDPRODUIT = :id");
+    q.bindValue(":id", idProduit);
+    if (!q.exec() || !q.next())
+        return QString();
+    return q.value(0).toString().trimmed();
+}
+
+/* ------------------------------------------------------------------
+ *  ARDUINO : préparation des lignes de l'écran LCD
+ *
+ *  Tout le travail de mise en forme est fait ici plutôt que sur la carte :
+ *  la mémoire d'un Arduino est comptée, et surtout ce code-ci est vérifiable.
+ * ------------------------------------------------------------------ */
+
+/* Rend un texte affichable sur un HD44780 : l'écran ne connaît que l'ASCII,
+ * « Désinfectant » doit donc devenir « Desinfectant », sinon il affiche des
+ * caractères japonais à la place des lettres accentuées. On décompose chaque
+ * lettre accentuée (forme NFD : « é » devient « e » + accent) puis on jette
+ * tout ce qui n'est pas ASCII. Le point-virgule part aussi : c'est le
+ * séparateur du protocole. Enfin on coupe à seize caractères, la largeur
+ * physique d'une ligne. */
+QString Commande::ligneLcd(const QString &texte)
+{
+    QString sortie;
+    const QString decompose = texte.normalized(QString::NormalizationForm_D);
+    for (const QChar &c : decompose) {
+        if (c == QChar(';') || c == QChar('\n') || c == QChar('\r'))
+            sortie += QChar(' ');            // séparateur : remplacé, pas supprimé
+        else if (c.unicode() < 128)
+            sortie += c;
+    }
+    return sortie.simplified().left(16);
+}
+
+/* Coupe un texte en DEUX lignes de seize caractères, sans couper un mot quand
+ * c'est possible. Les noms de produits dépassent souvent une ligne
+ * (« Pipette antiparasitaire chat » fait vingt-huit caractères) : plutôt que de
+ * les tronquer, on leur donne une page entière, soit trente-deux caractères. */
+static QPair<QString, QString> couperEnDeuxLignes(const QString &texte)
+{
+    /* On applique le même nettoyage que ligneLcd, mais SANS couper à seize :
+     * la coupure, ici, c'est justement ce qu'on cherche à placer intelligemment. */
+    QString complet;
+    const QString decompose = texte.normalized(QString::NormalizationForm_D);
+    for (const QChar &c : decompose) {
+        if (c == QChar(';') || c == QChar('\n') || c == QChar('\r'))
+            complet += QChar(' ');
+        else if (c.unicode() < 128)
+            complet += c;
+    }
+    complet = complet.simplified();
+
+    if (complet.size() <= 16)
+        return qMakePair(complet, QString());
+
+    // D'abord une coupure propre, sur le dernier espace avant la dix-septième colonne
+    const int coupure = complet.lastIndexOf(QChar(' '), 16);
+    if (coupure > 0) {
+        const QString reste = complet.mid(coupure).trimmed();
+        if (reste.size() <= 16)
+            return qMakePair(complet.left(coupure).trimmed(), reste);
+    }
+    /* La coupure par mot ne tient pas sur deux lignes (« Pipette antiparasitaire
+     * chat » : le deuxième morceau ferait vingt caractères). On coupe alors net à
+     * seize : c'est moins joli, mais rien n'est perdu. */
+    return qMakePair(complet.left(16), complet.mid(16).left(16));
+}
+
+// Nombre total de commandes livrées : c'est Oracle qui compte, pas le C++
+int Commande::nombreLivrees()
+{
+    QSqlQuery q;
+    q.prepare("SELECT COUNT(*) FROM COMMANDE WHERE STATUT = :statut");
+    q.bindValue(":statut", QString::fromUtf8("Livrée"));
+    if (!q.exec() || !q.next())
+        return -1;
+    return q.value(0).toInt();
+}
+
+QString Commande::messageArduinoTotal()
+{
+    const int livrees = nombreLivrees();
+    if (livrees < 0)
+        return QString();                   // base injoignable : on n'envoie rien
+    return QString("CMD;TOT;%1;%2")
+        .arg(ligneLcd("Module Commandes"),
+             ligneLcd(QString("Livrees : %1").arg(livrees)));
+}
+
+/* Huit lignes, soit quatre pages de deux informations :
+ *   page 1 : l'identifiant et son statut  |  la quantité commandée
+ *   page 2 : le nom du produit, sur les deux lignes (jusqu'à 32 caractères)
+ *   page 3 : la date de commande          |  la date de livraison
+ *   page 4 : le prix unitaire d'achat     |  le montant payé au fournisseur
+ *
+ * Le produit occupe une page entière : les noms dépassent souvent seize
+ * caractères et les tronquer donnerait « Pipette antipara ».
+ *
+ * Seule une commande LIVRÉE est envoyée : c'est le scénario validé. Pour toutes
+ * les autres, la méthode renvoie une chaîne vide et l'écran ne bouge pas. */
+QString Commande::messageArduinoDetail(int idCommande)
+{
+    Commande cmd;
+    if (!cmd.charger(idCommande))
+        return QString();
+    if (cmd.getStatut() != QString::fromUtf8("Livrée"))
+        return QString();
+
+    const QPair<QString, QString> produit =
+        couperEnDeuxLignes(cmd.getNomProduit().isEmpty() ? QString("Produit inconnu")
+                                                         : cmd.getNomProduit());
+    const QString livraison = cmd.getDateLivraison().isValid()
+                                  ? formaterDate(cmd.getDateLivraison())
+                                  : QString("--/--/----");
+
+    return QString("CMD;DET;%1;%2;%3;%4;%5;%6;%7;%8")
+        .arg(ligneLcd(QString("CMD %1 LIVREE").arg(formaterId(cmd.getId()))),
+             ligneLcd(QString("Qte : %1").arg(cmd.getQuantite())),
+             produit.first,
+             produit.second,
+             ligneLcd("Cmd : " + formaterDate(cmd.getDateCommande())),
+             ligneLcd("Liv : " + livraison),
+             ligneLcd(QString("PU : %1 TND").arg(cmd.getPrixUnitaire(), 0, 'f', 2)),
+             ligneLcd(QString("Total : %1").arg(cmd.getPrixTotal(), 0, 'f', 2)));
+}
+
+/* Écrit la ligne de la commande. Une commande = une ligne : on efface l'ancienne
+ * puis on écrit la nouvelle, ce qui rend la méthode utilisable aussi bien à
+ * l'ajout qu'à la modification. */
+bool Commande::enregistrerLigne()
+{
+    QSqlQuery suppression;
+    suppression.prepare("DELETE FROM LIGNE_CMD WHERE IDCOMMANDE = :id");
+    suppression.bindValue(":id", id);
+    if (!suppression.exec()) {
+        m_erreur = messageSql(suppression.lastError().text());
+        return false;
+    }
+
+    /* PRIXTOTAL n'apparaît pas dans l'INSERT : c'est une colonne virtuelle,
+     * Oracle la calcule seul et refuserait qu'on lui donne une valeur. */
+    QSqlQuery q;
+    q.prepare("INSERT INTO LIGNE_CMD (IDCOMMANDE, IDPRODUIT, QUANTITE, PRIXUNITAIRE) "
+              "VALUES (:cmd, :produit, :quantite, :prix)");
+    q.bindValue(":cmd", id);
+    q.bindValue(":produit", idProduit);
+    q.bindValue(":quantite", quantite);
+    q.bindValue(":prix", prixUnitaire);
+    if (!q.exec()) {
+        m_erreur = messageSql(q.lastError().text());
+        return false;
+    }
+    return true;
+}
+
+/* Le montant total n'est plus saisi : il est CALCULÉ à partir des lignes.
+ * C'est la base de données qui fait la somme (SUM) des PRIXTOTAL, pas le C++ —
+ * et PRIXTOTAL est lui-même une colonne virtuelle calculée par Oracle. */
+bool Commande::majMontantTotal(int idCommande)
+{
+    QSqlQuery q;
+    q.prepare("UPDATE COMMANDE SET MONTANTTOTAL = "
+              "       (SELECT NVL(SUM(l.PRIXTOTAL), 0) "
+              "        FROM LIGNE_CMD l WHERE l.IDCOMMANDE = :idLigne) "
+              "WHERE IDCOMMANDE = :idCmd");
+    q.bindValue(":idLigne", idCommande);
+    q.bindValue(":idCmd", idCommande);
+    return q.exec();
+}
+
 
 /* ------------------------------------------------------------------
  *  CREATE
@@ -311,6 +666,18 @@ bool Commande::ajouter()
         m_erreur = messageSql(q.lastError().text());
         return false;
     }
+
+    /* Ligne de commande : le produit et son prix. Si elle échoue, on retire la
+     * commande que l'on vient de créer — on ne laisse pas une commande sans ligne. */
+    if (!enregistrerLigne()) {
+        QSqlQuery nettoyage;
+        nettoyage.prepare("DELETE FROM COMMANDE WHERE IDCOMMANDE = :id");
+        nettoyage.bindValue(":id", id);
+        nettoyage.exec();
+        return false;
+    }
+    majMontantTotal(id);                      // MONTANTTOTAL = quantité × prix unitaire
+    montantTotal = quantite * prixUnitaire;   // l'objet reflète ce qui est en base
     return true;
 }
 
@@ -348,6 +715,12 @@ bool Commande::modifier()
         m_erreur = "Commande introuvable (elle a peut-être été supprimée).";
         return false;
     }
+
+    // La ligne suit la commande : produit, quantité et prix sont réécrits
+    if (!enregistrerLigne())
+        return false;
+    majMontantTotal(id);
+    montantTotal = quantite * prixUnitaire;
     return true;
 }
 
@@ -357,6 +730,18 @@ bool Commande::modifier()
 bool Commande::supprimer(int id)
 {
     m_erreur.clear();
+
+    /* La ligne de commande référence la commande par une clé étrangère : elle doit
+     * partir en premier. Sans effet si la contrainte est ON DELETE CASCADE,
+     * indispensable sinon. */
+    QSqlQuery ligne;
+    ligne.prepare("DELETE FROM LIGNE_CMD WHERE IDCOMMANDE = :id");
+    ligne.bindValue(":id", id);
+    if (!ligne.exec()) {
+        m_erreur = messageSql(ligne.lastError().text());
+        return false;
+    }
+
     QSqlQuery q;
     q.prepare("DELETE FROM COMMANDE WHERE IDCOMMANDE = :id");
     q.bindValue(":id", id);
@@ -443,10 +828,16 @@ QSqlQueryModel *Commande::rechercher(const QString &recherche, const QString &st
 bool Commande::charger(int idCommande)
 {
     QSqlQuery q;
+    /* La ligne de commande (produit, prix) et le nom du produit sont ramenés par la
+     * même requête : LEFT JOIN, pour que les commandes antérieures à LIGNE_CMD
+     * restent lisibles (produit et prix simplement vides). */
     q.prepare("SELECT c.IDCOMMANDE, c.DATECOMMANDE, c.DATELIVRAISON, c.STATUT, c.MONTANTTOTAL, "
-              "c.IDFOURNISSEUR, c.IDEMPLOYE, c.QUANTITE, f.NOM, e.NOM, e.PRENOM "
+              "c.IDFOURNISSEUR, c.IDEMPLOYE, c.QUANTITE, f.NOM, e.NOM, e.PRENOM, "
+              "NVL(l.IDPRODUIT, 0), NVL(l.PRIXUNITAIRE, 0), s.NOM, NVL(l.PRIXTOTAL, 0) "
               "FROM COMMANDE c LEFT JOIN FOURNISSEUR f ON f.IDFOURNISSEUR = c.IDFOURNISSEUR "
               "                LEFT JOIN EMPLOYE e     ON e.IDEMPLOYE     = c.IDEMPLOYE "
+              "                LEFT JOIN LIGNE_CMD l    ON l.IDCOMMANDE    = c.IDCOMMANDE "
+              "                LEFT JOIN STOCK s       ON s.IDPRODUIT     = l.IDPRODUIT "
               "WHERE c.IDCOMMANDE = :id");
     q.bindValue(":id", idCommande);
     if (!q.exec()) {
@@ -469,6 +860,11 @@ bool Commande::charger(int idCommande)
     // nom complet de l'employé qui a passé la commande (vide si aucun employé enregistré)
     this->nomEmploye = QString("%1 %2").arg(q.value(9).toString().trimmed(),
                                             q.value(10).toString().trimmed()).trimmed();
+    // ligne de commande : produit, prix d'achat et total (0 si la ligne n'existe pas)
+    this->idProduit = q.value(11).toInt();
+    this->prixUnitaire = q.value(12).toDouble();
+    this->nomProduit = q.value(13).toString().trimmed();
+    this->prixTotal = q.value(14).toDouble();
     return true;
 }
 /* ##################################################################
@@ -710,10 +1106,10 @@ QVariantMap Commande::predire(int idFournisseur, int quantiteConnue,
 QVariantMap Commande::predire(const QString &nomFournisseur, int quantiteConnue,
                               int delaiJours, const QDate &date)
 {
-    QSqlQuery q;
-    q.prepare("SELECT IDFOURNISSEUR FROM FOURNISSEUR WHERE UPPER(NOM) = UPPER(:nom)");
-    q.bindValue(":nom", nomFournisseur.trimmed());
-    if (!q.exec() || !q.next()) {
+    // Même tolérance que le formulaire : un début de nom non ambigu suffit
+    int nbTrouves = 0;
+    const FournisseurTrouve f = chercherFournisseur(nomFournisseur, nbTrouves);
+    if (f.id <= 0) {
         QVariantMap vide;
         vide["suffisant"] = false;
         vide["quantite"] = -1.0;
@@ -722,7 +1118,7 @@ QVariantMap Commande::predire(const QString &nomFournisseur, int quantiteConnue,
         vide["voisinsDelai"] = 0;
         return vide;
     }
-    return predire(q.value(0).toInt(), quantiteConnue, delaiJours, date);
+    return predire(f.id, quantiteConnue, delaiJours, date);
 }
 
 double Commande::erreurPredictionQuantite()
@@ -952,12 +1348,11 @@ double Commande::risqueAnnulation(int idFournisseur, int quantite, int delaiJour
 double Commande::risqueAnnulation(const QString &nomFournisseur, int quantite,
                                   int delaiJours, const QDate &date)
 {
-    QSqlQuery q;
-    q.prepare("SELECT IDFOURNISSEUR FROM FOURNISSEUR WHERE UPPER(NOM) = UPPER(:nom)");
-    q.bindValue(":nom", nomFournisseur.trimmed());
-    if (!q.exec() || !q.next())
+    int nbTrouves = 0;
+    const FournisseurTrouve f = chercherFournisseur(nomFournisseur, nbTrouves);
+    if (f.id <= 0)
         return -1.0;
-    return risqueAnnulation(q.value(0).toInt(), quantite, delaiJours, date);
+    return risqueAnnulation(f.id, quantite, delaiJours, date);
 }
 
 /* ==================================================================

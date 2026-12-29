@@ -33,3 +33,9 @@ Makefile*
 # --- Notes personnelles (non partagées) ---
 GUIDE_VALIDATION.md
 PREPARATION_VALIDATION_MCD_MLD.md
+
+build/
+build-*/
+*.pro.user
+
+.qtcreator/
