@@ -10,6 +10,7 @@ msvc: QMAKE_CXXFLAGS += /utf-8
 SOURCES += \
     rendezvous.cpp \
     commande.cpp \
+    fournisseur.cpp \
     connexion.cpp \
     main.cpp \
     gpetmanager.cpp \
@@ -19,6 +20,7 @@ SOURCES += \
 HEADERS += \
     rendezvous.h \
     commande.h \
+    fournisseur.h \
     connexion.h \
     gpetmanager.h \
     produit.h \

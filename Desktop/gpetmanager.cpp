@@ -1,5 +1,15 @@
 #include "gpetmanager.h"
 #include "ui_gpetmanager.h"
+#include <QDateTime>
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include <QHBoxLayout>
 #include <QVBoxLayout>
@@ -411,7 +421,10 @@ GPetManager::GPetManager(QWidget *parent)
     viderDetailsCommande();          // les détails n'apparaissent qu'au clic sur une commande
     rafraichirCommandes();           // Read : affichage de la liste au lancement
 
-    // ---------------- MODULE FOURNISSEURS : initialisation ----------------
+        // ---------------- MODULE FOURNISSEURS : initialisation ----------------
+    Fournisseur::initialiserTables();
+    configurerPageFournisseurs();
+    rafraichirFournisseurs();
 
     // ---------------- MODULE EMPLOYES : initialisation ----------------
 }
@@ -426,6 +439,8 @@ GPetManager::~GPetManager()
 {
     delete ui;
     delete m_modeleCommandes;      // module Commandes : modèle du tableau
+    delete m_modeleFournisseurs;   // module Fournisseurs : modèle du tableau
+    fermerPortArduino();
     delete m_modeleRdv;            // module Rendez-vous : modèle du tableau
 }
 
@@ -4599,8 +4614,887 @@ void GPetManager::exporterStatistiquesCommandes()
 // =====================================================================
 // === MODULE FOURNISSEURS =============================================
 // =====================================================================
-// 💡 Étudiant(e) responsable du module Fournisseurs écrit ici
 
+namespace {
+
+// Délégué pour afficher la note avec des étoiles colorées
+class StarRatingDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override
+    {
+        QStyleOptionViewItem o(opt);
+        initStyleOption(&o, idx);
+        o.text.clear();
+        QApplication::style()->drawControl(QStyle::CE_ItemViewItem, &o, p, o.widget);
+
+        const double note = idx.data(Qt::DisplayRole).toDouble();
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+
+        if (note <= 0.0) {
+            p->setPen(QColor("#A0B2B2"));
+            p->setFont(QFont("Segoe UI", 10));
+            p->drawText(opt.rect, Qt::AlignCenter, "Pas d'avis");
+        } else {
+            QString texteEtoiles;
+            int pleines = static_cast<int>(note);
+            bool demi = (note - pleines) >= 0.4;
+            for (int i = 0; i < pleines && i < 5; ++i) texteEtoiles += "★";
+            if (demi && texteEtoiles.length() < 5) texteEtoiles += "½";
+            while (texteEtoiles.length() < 5) texteEtoiles += "☆";
+
+            const QString totalTexte = QString("%1 %2").arg(texteEtoiles).arg(QString::number(note, 'f', 1));
+
+            p->setPen(QColor("#E67E22"));
+            p->setFont(QFont("Segoe UI", 11, QFont::Bold));
+            p->drawText(opt.rect, Qt::AlignCenter, totalTexte);
+        }
+        p->restore();
+    }
+};
+
+// Délégué pour afficher le type sous forme de badge arrondi
+class TypeFournisseurDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override
+    {
+        QStyleOptionViewItem o(opt);
+        initStyleOption(&o, idx);
+        o.text.clear();
+        QApplication::style()->drawControl(QStyle::CE_ItemViewItem, &o, p, o.widget);
+
+        const QString type = idx.data(Qt::DisplayRole).toString();
+        if (type.trimmed().isEmpty()) return;
+
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+
+        const QRect r = opt.rect.adjusted(8, 8, -8, -8);
+        p->setBrush(QColor("#E4F2F1"));
+        p->setPen(QPen(QColor("#B2DDD9"), 1));
+        p->drawRoundedRect(r, 6, 6);
+
+        p->setPen(QColor("#1F5F54"));
+        p->setFont(QFont("Segoe UI", 9, QFont::Bold));
+        p->drawText(r, Qt::AlignCenter, type);
+        p->restore();
+    }
+};
+
+// Délégué pour les actions Crayon (Modifier) et Poubelle (Supprimer)
+class ActionsFournisseurDelegate : public QStyledItemDelegate
+{
+public:
+    std::function<void(int ligne, int action)> surAction; // 0 = crayon, 1 = poubelle
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    static constexpr int TAILLE = 22;
+    static constexpr int ESPACE = 14;
+
+    static QRect zone(const QRect &cellule, int i)
+    {
+        const int total = 2 * TAILLE + ESPACE;
+        const int x0 = cellule.left() + (cellule.width() - total) / 2;
+        return QRect(x0 + i * (TAILLE + ESPACE),
+                     cellule.top() + (cellule.height() - TAILLE) / 2, TAILLE, TAILLE);
+    }
+
+    void paint(QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &idx) const override
+    {
+        QStyleOptionViewItem o(opt);
+        initStyleOption(&o, idx);
+        o.text.clear();
+        QApplication::style()->drawControl(QStyle::CE_ItemViewItem, &o, p, o.widget);
+
+        static const QPixmap icones[2] = {QPixmap(":/icones/pen.png"),
+                                          QPixmap(":/icones/delete.png")};
+        p->save();
+        p->setRenderHint(QPainter::SmoothPixmapTransform);
+        for (int i = 0; i < 2; ++i)
+            p->drawPixmap(zone(opt.rect, i), icones[i]);
+        p->restore();
+    }
+
+    bool editorEvent(QEvent *e, QAbstractItemModel *, const QStyleOptionViewItem &opt,
+                     const QModelIndex &idx) override
+    {
+        if (e->type() == QEvent::MouseButtonRelease) {
+            const auto *me = static_cast<QMouseEvent *>(e);
+            for (int i = 0; i < 2; ++i) {
+                if (zone(opt.rect, i).adjusted(-4, -4, 4, 4).contains(me->pos())) {
+                    if (surAction)
+                        surAction(idx.row(), i);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+};
+
+} // namespace
+
+void GPetManager::configurerPageFournisseurs()
+{
+    // Icône de recherche dans le champ texte
+    ui->txtRechercheFournisseur->addAction(QIcon(":/icones/search_grey.png"), QLineEdit::LeadingPosition);
+
+    // Initialisation des critères de tri
+    {
+        const QSignalBlocker b(ui->cmbTriFournisseur);
+        ui->cmbTriFournisseur->clear();
+        ui->cmbTriFournisseur->addItem("Trier par : ID");
+        ui->cmbTriFournisseur->addItem("Trier par : Nom (A-Z)");
+        ui->cmbTriFournisseur->addItem("Trier par : Meilleure note");
+        ui->cmbTriFournisseur->addItem("Trier par : Date contrat");
+    }
+
+    // Chargement dynamique des types dans les ComboBox
+    rafraichirTypesFournisseurs();
+
+    // Configuration du QTableView
+    QTableView *t = ui->tableFournisseur;
+    t->verticalHeader()->setDefaultSectionSize(46);
+    t->setItemDelegateForColumn(4, new TypeFournisseurDelegate(t));
+    t->setItemDelegateForColumn(5, new StarRatingDelegate(t));
+
+    auto *actions = new ActionsFournisseurDelegate(t);
+    actions->surAction = [this](int ligne, int action) {
+        QTimer::singleShot(0, this, [this, ligne, action]() {
+            actionSurLigneFournisseur(ligne, action);
+        });
+    };
+    t->setItemDelegateForColumn(7, actions);
+
+    // Initialisation des panneaux latéraux : tous masqués au départ
+    fermerTousPanneauxFournisseurs();
+
+    // Configuration de l'aperçu dynamique de la note dans le panneau d'évaluation
+    afficherApercuEtoiles(ui->spinNoteFournisseur->value());
+}
+
+void GPetManager::rafraichirTypesFournisseurs()
+{
+    const QStringList types = Fournisseur::typesDisponibles();
+
+    // ComboBox filtre de la barre d'outils
+    {
+        const QSignalBlocker b(ui->cmbFiltreTypeFournisseur);
+        const QString precedent = ui->cmbFiltreTypeFournisseur->currentText();
+        ui->cmbFiltreTypeFournisseur->clear();
+        ui->cmbFiltreTypeFournisseur->addItem("Tous");
+        ui->cmbFiltreTypeFournisseur->addItems(types);
+        int idx = ui->cmbFiltreTypeFournisseur->findText(precedent);
+        ui->cmbFiltreTypeFournisseur->setCurrentIndex(idx >= 0 ? idx : 0);
+    }
+
+    // ComboBox du formulaire d'ajout/modification
+    {
+        const QSignalBlocker b(ui->cmbTypeFournisseur);
+        const QString precedent = ui->cmbTypeFournisseur->currentText();
+        ui->cmbTypeFournisseur->clear();
+        ui->cmbTypeFournisseur->addItems(types);
+        int idx = ui->cmbTypeFournisseur->findText(precedent);
+        ui->cmbTypeFournisseur->setCurrentIndex(idx >= 0 ? idx : 0);
+    }
+}
+
+void GPetManager::rafraichirFournisseurs()
+{
+    const QString recherche = ui->txtRechercheFournisseur->text();
+    const QString typeFiltre = ui->cmbFiltreTypeFournisseur->currentText();
+    const int tri = ui->cmbTriFournisseur->currentIndex();
+
+    QAbstractItemModel *nouveau = Ftmp.afficher(recherche, typeFiltre, tri);
+    ui->tableFournisseur->setModel(nouveau);
+    delete m_modeleFournisseurs;
+    m_modeleFournisseurs = nouveau;
+
+    // Ajustement des largeurs de colonnes
+    QHeaderView *h = ui->tableFournisseur->horizontalHeader();
+    h->setSectionResizeMode(0, QHeaderView::Fixed);
+    h->setSectionResizeMode(1, QHeaderView::Stretch);
+    h->setSectionResizeMode(2, QHeaderView::Stretch);
+    h->setSectionResizeMode(3, QHeaderView::Stretch);
+    h->setSectionResizeMode(4, QHeaderView::Fixed);
+    h->setSectionResizeMode(5, QHeaderView::Fixed);
+    h->setSectionResizeMode(6, QHeaderView::Fixed);
+    h->setSectionResizeMode(7, QHeaderView::Fixed);
+
+    ui->tableFournisseur->setColumnWidth(0, 60);
+    ui->tableFournisseur->setColumnWidth(4, 130);
+    ui->tableFournisseur->setColumnWidth(5, 140);
+    ui->tableFournisseur->setColumnWidth(6, 60);
+    ui->tableFournisseur->setColumnWidth(7, 100);
+
+    // Cacher les colonnes de détails internes (8 à 11)
+    for (int col = 8; col <= 11; ++col) {
+        ui->tableFournisseur->hideColumn(col);
+    }
+
+    const int total = nouveau ? nouveau->rowCount() : 0;
+    ui->lblTotalFournisseurs->setText(QString("%1 fournisseur(s) trouvé(s)").arg(total));
+}
+
+void GPetManager::fermerTousPanneauxFournisseurs()
+{
+    ui->frameFormFournisseur->setVisible(false);
+    ui->frameEvalFournisseur->setVisible(false);
+    ui->frameLeaderboardFournisseur->setVisible(false);
+    ui->frameTypesFournisseur->setVisible(false);
+    ui->frameDetailsFournisseur->setVisible(false);
+    ui->frameArduinoFournisseur->setVisible(false);
+}
+
+void GPetManager::on_txtRechercheFournisseur_textChanged(const QString &)
+{
+    rafraichirFournisseurs();
+}
+
+void GPetManager::on_cmbFiltreTypeFournisseur_currentIndexChanged(int)
+{
+    rafraichirFournisseurs();
+}
+
+void GPetManager::on_cmbTriFournisseur_currentIndexChanged(int)
+{
+    rafraichirFournisseurs();
+}
+
+// ---------------- CRUD : Formulaire Ajout / Modification ----------------
+void GPetManager::on_btnAjouterFournisseur_clicked()
+{
+    fermerTousPanneauxFournisseurs();
+    m_idFournisseurEnEdition = -1;
+    ui->lblTitreFormFournisseur->setText("Nouveau Fournisseur");
+
+    // Génération automatique du prochain ID
+    ui->spinIdFournisseur->setValue(Fournisseur::prochainId());
+    ui->txtNomFournisseur->clear();
+    ui->txtEmailFournisseur->clear();
+    ui->txtAdresseFournisseur->clear();
+    ui->txtTelephoneFournisseur->clear();
+    ui->txtContactFournisseur->clear();
+    rafraichirTypesFournisseurs();
+
+    ui->frameFormFournisseur->setVisible(true);
+    ui->txtNomFournisseur->setFocus();
+}
+
+void GPetManager::ouvrirEditionFournisseur(int id)
+{
+    fermerTousPanneauxFournisseurs();
+    Fournisseur f;
+    if (!f.chargerParId(id)) {
+        QMessageBox::warning(this, "Erreur", "Impossible de charger le fournisseur demandé.");
+        return;
+    }
+
+    m_idFournisseurEnEdition = id;
+    ui->lblTitreFormFournisseur->setText(QString("Modifier le Fournisseur #%1").arg(id));
+    ui->spinIdFournisseur->setValue(f.getIdFournisseur());
+    ui->txtNomFournisseur->setText(f.getNom());
+    ui->txtEmailFournisseur->setText(f.getEmail());
+    ui->txtAdresseFournisseur->setText(f.getAdresse());
+    ui->txtTelephoneFournisseur->setText(f.getTelephone());
+    ui->txtContactFournisseur->setText(f.getContact());
+
+    rafraichirTypesFournisseurs();
+    int idx = ui->cmbTypeFournisseur->findText(f.getTypeProduit());
+    if (idx >= 0) ui->cmbTypeFournisseur->setCurrentIndex(idx);
+
+    ui->frameFormFournisseur->setVisible(true);
+    ui->txtNomFournisseur->setFocus();
+}
+
+void GPetManager::on_btnEnregistrerFournisseur_clicked()
+{
+    const int id = ui->spinIdFournisseur->value();
+    const QString nom = ui->txtNomFournisseur->text().trimmed();
+    const QString email = ui->txtEmailFournisseur->text().trimmed();
+    const QString adr = ui->txtAdresseFournisseur->text().trimmed();
+    const QString tel = ui->txtTelephoneFournisseur->text().trimmed();
+    const QString contact = ui->txtContactFournisseur->text().trimmed();
+    const QString type = ui->cmbTypeFournisseur->currentText().trimmed();
+
+    Fournisseur f(id, nom, contact, tel, email, adr, type);
+    const QStringList erreurs = f.controleSaisie(m_idFournisseurEnEdition < 0);
+    if (!erreurs.isEmpty()) {
+        QMessageBox::warning(this, "Saisie invalide", erreurs.join("\n"));
+        return;
+    }
+
+    bool succes = false;
+    if (m_idFournisseurEnEdition < 0) {
+        succes = f.ajouter();
+    } else {
+        succes = f.modifier();
+    }
+
+    if (succes) {
+        fermerTousPanneauxFournisseurs();
+        rafraichirFournisseurs();
+        QMessageBox::information(this, "Succès",
+            m_idFournisseurEnEdition < 0 ? "Fournisseur ajouté avec succès." : "Fournisseur mis à jour.");
+    } else {
+        QMessageBox::critical(this, "Erreur", "Opération échouée :\n" + f.derniereErreur());
+    }
+}
+
+void GPetManager::on_btnAnnulerFournisseur_clicked()
+{
+    fermerTousPanneauxFournisseurs();
+}
+
+void GPetManager::supprimerFournisseur(int id)
+{
+    const auto reponse = QMessageBox::question(
+        this, "Confirmation",
+        QString("Voulez-vous vraiment supprimer le fournisseur #%1 et toutes ses évaluations ?").arg(id),
+        QMessageBox::Yes | QMessageBox::No);
+
+    if (reponse != QMessageBox::Yes) return;
+
+    if (Ftmp.supprimer(id)) {
+        fermerTousPanneauxFournisseurs();
+        rafraichirFournisseurs();
+        QMessageBox::information(this, "Succès", "Fournisseur supprimé avec succès.");
+    } else {
+        QMessageBox::critical(this, "Erreur", "Impossible de supprimer ce fournisseur :\n" + Ftmp.derniereErreur());
+    }
+}
+
+void GPetManager::actionSurLigneFournisseur(int ligne, int action)
+{
+    if (!m_modeleFournisseurs) return;
+    const int id = m_modeleFournisseurs->data(m_modeleFournisseurs->index(ligne, 0)).toInt();
+    ui->tableFournisseur->selectRow(ligne);
+
+    if (action == 0) {
+        ouvrirEditionFournisseur(id);
+    } else {
+        supprimerFournisseur(id);
+    }
+}
+
+// ---------------- Consultation des détails ----------------
+void GPetManager::on_tableFournisseur_clicked(const QModelIndex &index)
+{
+    if (!index.isValid() || !m_modeleFournisseurs) return;
+    const int id = m_modeleFournisseurs->data(m_modeleFournisseurs->index(index.row(), 0)).toInt();
+    afficherDetailsFournisseur(id);
+}
+
+void GPetManager::afficherDetailsFournisseur(int id)
+{
+    Fournisseur f;
+    if (!f.chargerParId(id)) return;
+
+    fermerTousPanneauxFournisseurs();
+
+    ui->lblNomDetailsFournisseur->setText(QString("%1 (#%2)").arg(f.getNom()).arg(f.getIdFournisseur()));
+    ui->lblTypeDetailsFournisseur->setText("Type : " + f.getTypeProduit());
+    ui->lblEmailDetailsFournisseur->setText("📧 " + (f.getEmail().isEmpty() ? "Non renseigné" : f.getEmail()));
+    ui->lblTelDetailsFournisseur->setText("📞 " + (f.getTelephone().isEmpty() ? "Non renseigné" : f.getTelephone()));
+    ui->lblAdresseDetailsFournisseur->setText("📍 " + (f.getAdresse().isEmpty() ? "Non renseignée" : f.getAdresse()));
+
+    const double noteMoy = Fournisseur::noteMoyenne(id);
+    const int nbAvis = Fournisseur::nombreEvaluations(id);
+    if (noteMoy > 0) {
+        ui->lblNoteMoyenneDetails->setText(QString("Note : ★ %1 / 5.0 (%2 avis)").arg(QString::number(noteMoy, 'f', 1)).arg(nbAvis));
+    } else {
+        ui->lblNoteMoyenneDetails->setText("Note : Aucune évaluation pour le moment");
+    }
+
+    // Remplir l'historique des évaluations
+    const QList<EvaluationFournisseur> avis = Fournisseur::listeEvaluations(id);
+    QTableWidget *tw = ui->tableAvisFournisseur;
+    tw->setRowCount(avis.size());
+    tw->setColumnCount(3);
+    tw->setHorizontalHeaderLabels({"ID Avis", "Note", "Avis"});
+    tw->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
+    tw->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
+    tw->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    tw->setColumnWidth(0, 70);
+    tw->setColumnWidth(1, 60);
+
+    for (int i = 0; i < avis.size(); ++i) {
+        tw->setItem(i, 0, new QTableWidgetItem(QString::number(avis[i].idEvaluation)));
+        tw->setItem(i, 1, new QTableWidgetItem(QString("%1 ★").arg(QString::number(avis[i].note, 'f', 1))));
+        tw->setItem(i, 2, new QTableWidgetItem(avis[i].commentaire.isEmpty() ? "-" : avis[i].commentaire));
+    }
+
+    ui->frameDetailsFournisseur->setVisible(true);
+}
+
+void GPetManager::on_btnFermerDetailsFournisseur_clicked()
+{
+    ui->frameDetailsFournisseur->setVisible(false);
+    ui->frameArduinoFournisseur->setVisible(false);
+}
+
+// ---------------- Système d'évaluation & Étoiles ----------------
+void GPetManager::on_btnEvalFournisseur_clicked()
+{
+    preparerFormulaireEvaluation();
+}
+
+void GPetManager::preparerFormulaireEvaluation(int idFournisseurPreselectionne)
+{
+    fermerTousPanneauxFournisseurs();
+
+    // Remplir la liste des fournisseurs existants
+    ui->cmbFournisseurEval->clear();
+    QSqlQuery q("SELECT IDFOURNISSEUR, NOM FROM FOURNISSEUR ORDER BY NOM ASC");
+    int preselectedIdx = 0;
+    int curIdx = 0;
+    while (q.next()) {
+        const int idf = q.value(0).toInt();
+        const QString nomf = q.value(1).toString();
+        ui->cmbFournisseurEval->addItem(QString("%1 (#%2)").arg(nomf).arg(idf), idf);
+        if (idf == idFournisseurPreselectionne) {
+            preselectedIdx = curIdx;
+        }
+        curIdx++;
+    }
+
+    if (ui->cmbFournisseurEval->count() == 0) {
+        QMessageBox::warning(this, "Évaluation", "Veuillez d'abord enregistrer un fournisseur.");
+        return;
+    }
+
+    ui->cmbFournisseurEval->setCurrentIndex(preselectedIdx);
+
+    // Génération automatique d'un ID d'évaluation aléatoire
+    const int idEvalAleatoire = Fournisseur::genererIdEvaluation();
+    ui->lblIdEvalAleatoire->setText(QString("#%1").arg(idEvalAleatoire));
+
+    ui->spinNoteFournisseur->setValue(5.0);
+    ui->txtCommentaireEval->clear();
+    afficherApercuEtoiles(5.0);
+
+    ui->frameEvalFournisseur->setVisible(true);
+}
+
+void GPetManager::on_spinNoteFournisseur_valueChanged(double val)
+{
+    afficherApercuEtoiles(val);
+}
+
+void GPetManager::afficherApercuEtoiles(double note)
+{
+    QString etoiles;
+    int pleines = static_cast<int>(note);
+    bool demi = (note - pleines) >= 0.4;
+    for (int i = 0; i < pleines && i < 5; ++i) etoiles += "★";
+    if (demi && etoiles.length() < 5) etoiles += "½";
+    while (etoiles.length() < 5) etoiles += "☆";
+
+    ui->lblApercuEtoiles->setText(QString("%1 (%2 / 5.0)").arg(etoiles).arg(QString::number(note, 'f', 1)));
+}
+
+void GPetManager::on_btnEnregistrerEval_clicked()
+{
+    if (ui->cmbFournisseurEval->count() == 0) return;
+
+    const int idFournisseur = ui->cmbFournisseurEval->currentData().toInt();
+    const double note = ui->spinNoteFournisseur->value();
+    const QString com = ui->txtCommentaireEval->text();
+    QString idText = ui->lblIdEvalAleatoire->text().replace("#", "").trimmed();
+    const int idEval = idText.toInt();
+
+    QString err;
+    if (Fournisseur::ajouterEvaluation(idFournisseur, note, com, idEval, err)) {
+        fermerTousPanneauxFournisseurs();
+        rafraichirFournisseurs();
+        QMessageBox::information(this, "Succès",
+            QString("Évaluation enregistrée sous l'ID #%1 avec %2 étoiles !").arg(idEval).arg(note));
+    } else {
+        QMessageBox::critical(this, "Erreur", "Impossible d'enregistrer l'évaluation :\n" + err);
+    }
+}
+
+void GPetManager::on_btnAnnulerEval_clicked()
+{
+    ui->frameEvalFournisseur->setVisible(false);
+}
+
+// ---------------- Leaderboard / Classement ----------------
+void GPetManager::on_btnLeaderboardFournisseur_clicked()
+{
+    afficherLeaderboard();
+}
+
+void GPetManager::afficherLeaderboard()
+{
+    fermerTousPanneauxFournisseurs();
+
+    const QList<LeaderboardFournisseur> classement = Fournisseur::obtenirLeaderboard();
+    QTableWidget *t = ui->tableLeaderboardFournisseur;
+    t->setRowCount(classement.size());
+    t->setColumnCount(4);
+    t->setHorizontalHeaderLabels({"Rang", "Fournisseur", "Note Moy.", "Avis"});
+    t->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
+    t->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    t->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
+    t->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Fixed);
+    t->setColumnWidth(0, 50);
+    t->setColumnWidth(2, 75);
+    t->setColumnWidth(3, 45);
+
+    for (int i = 0; i < classement.size(); ++i) {
+        const auto &item = classement[i];
+
+        QString medaille;
+        if (item.rang == 1) medaille = "🥇 1";
+        else if (item.rang == 2) medaille = "🥈 2";
+        else if (item.rang == 3) medaille = "🥉 3";
+        else medaille = QString("#%1").arg(item.rang);
+
+        auto *itemRang = new QTableWidgetItem(medaille);
+        itemRang->setTextAlignment(Qt::AlignCenter);
+
+        auto *itemNom = new QTableWidgetItem(item.nom);
+        auto *itemNote = new QTableWidgetItem(item.noteMoyenne > 0 ? QString("%1 ★").arg(QString::number(item.noteMoyenne, 'f', 1)) : "-");
+        itemNote->setTextAlignment(Qt::AlignCenter);
+        itemNote->setForeground(QColor("#E67E22"));
+
+        auto *itemNb = new QTableWidgetItem(QString::number(item.nombreAvis));
+        itemNb->setTextAlignment(Qt::AlignCenter);
+
+        t->setItem(i, 0, itemRang);
+        t->setItem(i, 1, itemNom);
+        t->setItem(i, 2, itemNote);
+        t->setItem(i, 3, itemNb);
+    }
+
+    ui->frameLeaderboardFournisseur->setVisible(true);
+}
+
+void GPetManager::on_btnFermerLeaderboard_clicked()
+{
+    ui->frameLeaderboardFournisseur->setVisible(false);
+}
+
+// ---------------- Gestion dynamique des Types ----------------
+void GPetManager::on_btnGererTypesFournisseur_clicked()
+{
+    fermerTousPanneauxFournisseurs();
+    const QStringList types = Fournisseur::typesDisponibles();
+
+    QTableWidget *t = ui->tableListeTypes;
+    t->setRowCount(types.size());
+    t->setColumnCount(1);
+    t->setHorizontalHeaderLabels({"Types existants"});
+    t->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+
+    for (int i = 0; i < types.size(); ++i) {
+        t->setItem(i, 0, new QTableWidgetItem(types[i]));
+    }
+
+    ui->txtNouveauType->clear();
+    ui->frameTypesFournisseur->setVisible(true);
+}
+
+void GPetManager::on_btnAjouterType_clicked()
+{
+    const QString nouveauType = ui->txtNouveauType->text().trimmed();
+    if (nouveauType.isEmpty()) {
+        QMessageBox::warning(this, "Type manquant", "Veuillez entrer le nom du type à ajouter.");
+        return;
+    }
+
+    QString err;
+    if (Fournisseur::ajouterType(nouveauType, err)) {
+        ui->txtNouveauType->clear();
+        rafraichirTypesFournisseurs();
+
+        // Rafraîchir le tableau des types
+        const QStringList types = Fournisseur::typesDisponibles();
+        ui->tableListeTypes->setRowCount(types.size());
+        for (int i = 0; i < types.size(); ++i) {
+            ui->tableListeTypes->setItem(i, 0, new QTableWidgetItem(types[i]));
+        }
+        QMessageBox::information(this, "Succès", "Nouveau type ajouté avec succès.");
+    } else {
+        QMessageBox::warning(this, "Erreur", err);
+    }
+}
+
+void GPetManager::on_btnFermerTypes_clicked()
+{
+    ui->frameTypesFournisseur->setVisible(false);
+}
+
+// ---------------- Exportation (PDF & Excel) ----------------
+void GPetManager::on_btnExporterFournisseur_clicked()
+{
+    QMenu menu(this);
+    menu.setStyleSheet("QMenu { background:white; border:1px solid #E0E8E8; padding:4px; font-size:12px; }"
+                       "QMenu::item { padding:6px 20px; }"
+                       "QMenu::item:selected { background:#E6F2F1; color:#17363A; }");
+
+    QAction *actPdf = menu.addAction("📄 Exporter la liste en PDF");
+    QAction *actExcel = menu.addAction("📊 Exporter la liste en Excel (.csv)");
+
+    QAction *choix = menu.exec(ui->btnExporterFournisseur->mapToGlobal(QPoint(0, ui->btnExporterFournisseur->height())));
+    if (!choix) return;
+
+    const QString rech = ui->txtRechercheFournisseur->text();
+    const QString ftype = ui->cmbFiltreTypeFournisseur->currentText();
+    const int tri = ui->cmbTriFournisseur->currentIndex();
+
+    if (choix == actPdf) {
+        const QString chemin = QFileDialog::getSaveFileName(
+            this, "Exporter en PDF",
+            QDir::homePath() + "/Fournisseurs_" + QDate::currentDate().toString("yyyyMMdd") + ".pdf",
+            "Documents PDF (*.pdf)");
+        if (chemin.isEmpty()) return;
+
+        QString err;
+        if (Fournisseur::exporterPdf(chemin, rech, ftype, tri, err)) {
+            QMessageBox::information(this, "Succès", "Fichier PDF généré avec succès.");
+            QDesktopServices::openUrl(QUrl::fromLocalFile(chemin));
+        } else {
+            QMessageBox::critical(this, "Erreur", "Échec de l'exportation PDF :\n" + err);
+        }
+    } else if (choix == actExcel) {
+        const QString chemin = QFileDialog::getSaveFileName(
+            this, "Exporter en Excel",
+            QDir::homePath() + "/Fournisseurs_" + QDate::currentDate().toString("yyyyMMdd") + ".csv",
+            "Classeur CSV Excel (*.csv)");
+        if (chemin.isEmpty()) return;
+
+        QString err;
+        if (Fournisseur::exporterExcel(chemin, rech, ftype, tri, err)) {
+            QMessageBox::information(this, "Succès", "Fichier Excel généré avec succès.");
+            QDesktopServices::openUrl(QUrl::fromLocalFile(chemin));
+        } else {
+            QMessageBox::critical(this, "Erreur", "Échec de l'exportation Excel :\n" + err);
+        }
+    }
+}
+
+
+// ---------------- Capteur Quai / Arduino (HC-SR04 + LEDs) ----------------
+void GPetManager::on_btnArduinoFournisseur_clicked()
+{
+    fermerTousPanneauxFournisseurs();
+
+    ui->cmbFournisseurArduino->clear();
+    QSqlQuery q("SELECT IDFOURNISSEUR, NOM FROM FOURNISSEUR ORDER BY NOM ASC");
+    while (q.next()) {
+        ui->cmbFournisseurArduino->addItem(
+            QString("%1 (#%2)").arg(q.value(1).toString()).arg(q.value(0).toInt()),
+            q.value(0).toInt());
+    }
+
+    QTableWidget *tw = ui->tableJournalArduino;
+    if (tw->columnCount() == 0) {
+        tw->setColumnCount(2);
+        tw->setHorizontalHeaderLabels({"Heure", "Événement"});
+        tw->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
+        tw->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        tw->setColumnWidth(0, 65);
+    }
+
+    actualiserPortsArduino();
+    ui->frameArduinoFournisseur->setVisible(true);
+}
+
+void GPetManager::on_btnFermerArduinoFournisseur_clicked()
+{
+    ui->frameArduinoFournisseur->setVisible(false);
+}
+
+void GPetManager::actualiserPortsArduino()
+{
+    const QString precedent = ui->cmbPortArduino->currentText();
+    ui->cmbPortArduino->clear();
+#ifdef Q_OS_WIN
+    for (int i = 1; i <= 20; ++i) {
+        const QString port = QString("COM%1").arg(i);
+        const QByteArray dev = QString("\\\\.\\%1").arg(port).toLatin1();
+        HANDLE h = CreateFileA(dev.constData(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            CloseHandle(h);
+            ui->cmbPortArduino->addItem(port);
+        } else if (GetLastError() == ERROR_ACCESS_DENIED && port == precedent) {
+            ui->cmbPortArduino->addItem(port);
+        }
+    }
+#endif
+    if (ui->cmbPortArduino->count() == 0) {
+        ui->cmbPortArduino->addItem("COM3");
+    }
+    int idx = ui->cmbPortArduino->findText(precedent);
+    if (idx >= 0) ui->cmbPortArduino->setCurrentIndex(idx);
+}
+
+void GPetManager::on_btnConnecterArduino_clicked()
+{
+    if (m_handleArduino) {
+        fermerPortArduino();
+        return;
+    }
+
+    const QString port = ui->cmbPortArduino->currentText().trimmed();
+    if (port.isEmpty()) return;
+
+#ifdef Q_OS_WIN
+    const QByteArray dev = QString("\\\\.\\%1").arg(port).toLatin1();
+    HANDLE h = CreateFileA(dev.constData(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        QMessageBox::warning(this, "Capteur Arduino",
+            QString("Impossible d'ouvrir %1.\nVérifiez que le câble USB est branché et que le Moniteur Série Arduino est fermé.").arg(port));
+        return;
+    }
+
+    DCB dcb = {};
+    dcb.DCBlength = sizeof(dcb);
+    GetCommState(h, &dcb);
+    dcb.BaudRate = CBR_9600;
+    dcb.ByteSize = 8;
+    dcb.StopBits = ONESTOPBIT;
+    dcb.Parity = NOPARITY;
+    dcb.fDtrControl = DTR_CONTROL_ENABLE;
+    SetCommState(h, &dcb);
+
+    COMMTIMEOUTS to = {};
+    to.ReadIntervalTimeout = MAXDWORD;
+    SetCommTimeouts(h, &to);
+
+    m_handleArduino = h;
+    m_bufferArduino.clear();
+    m_livraisonEnCours = false;
+
+    if (!m_timerArduino) {
+        m_timerArduino = new QTimer(this);
+        connect(m_timerArduino, &QTimer::timeout, this, &GPetManager::lireDonneesArduino);
+    }
+    m_timerArduino->start(150);
+
+    ui->btnConnecterArduino->setText("Déconnecter");
+    ui->lblStatutConnexionArduino->setText("● Connecté (" + port + ")");
+    ui->lblStatutConnexionArduino->setStyleSheet("color:#2E7D32; font-size:11px; font-weight:bold;");
+    ui->lblEtatQuaiTitre->setText("Lecture du capteur en cours...");
+    ajouterJournalArduino("Capteur connecté sur " + port);
+#endif
+}
+
+void GPetManager::fermerPortArduino()
+{
+    if (m_timerArduino) m_timerArduino->stop();
+#ifdef Q_OS_WIN
+    if (m_handleArduino) {
+        CloseHandle(static_cast<HANDLE>(m_handleArduino));
+        m_handleArduino = nullptr;
+    }
+#endif
+    if (ui && ui->btnConnecterArduino) {
+        ui->btnConnecterArduino->setText("Connecter");
+        ui->lblStatutConnexionArduino->setText("● Déconnecté");
+        ui->lblStatutConnexionArduino->setStyleSheet("color:#6B8080; font-size:11px; font-weight:bold;");
+        ui->frameEtatQuaiArduino->setStyleSheet(".QFrame { background-color:#F4F7F7; border:1px solid #CFE5E3; border-radius:8px; }");
+        ui->lblEtatQuaiTitre->setText("Capteur en attente de connexion");
+        ui->lblEtatQuaiTitre->setStyleSheet("color:#17363A; font-size:14px; font-weight:bold;");
+        ui->lblDistanceArduino->setText("Distance mesurée : —");
+        ui->lblLedBleueArduino->setText("🔵 LED Bleue : Éteinte");
+        ui->lblLedRougeArduino->setText("🔴 LED Rouge : Éteinte");
+    }
+}
+
+void GPetManager::lireDonneesArduino()
+{
+#ifdef Q_OS_WIN
+    if (!m_handleArduino) return;
+    char buf[256];
+    DWORD lus = 0;
+    if (!ReadFile(static_cast<HANDLE>(m_handleArduino), buf, sizeof(buf), &lus, nullptr) || lus == 0)
+        return;
+
+    m_bufferArduino.append(buf, static_cast<int>(lus));
+    int pos;
+    while ((pos = m_bufferArduino.indexOf('\n')) != -1) {
+        const QString ligne = QString::fromLatin1(m_bufferArduino.left(pos)).trimmed();
+        m_bufferArduino.remove(0, pos + 1);
+        if (!ligne.startsWith("DIST:")) continue;
+
+        double dist = -1.0;
+        QString etat;
+        for (const QString &part : ligne.split(';')) {
+            if (part.startsWith("DIST:")) dist = part.mid(5).toDouble();
+            else if (part.startsWith("ETAT:")) etat = part.mid(5).trimmed();
+        }
+
+        const bool livraison = (etat == "LIVRAISON");
+        ui->lblDistanceArduino->setText(
+            dist >= 0 ? QString("Distance mesurée : %1 cm").arg(QString::number(dist, 'f', 1))
+                      : "Distance mesurée : Hors portée");
+
+        if (livraison) {
+            ui->frameEtatQuaiArduino->setStyleSheet(".QFrame { background-color:#E3F2FD; border:1px solid #90CAF9; border-radius:8px; }");
+            ui->lblEtatQuaiTitre->setText("📦 Livraison détectée !");
+            ui->lblEtatQuaiTitre->setStyleSheet("color:#1565C0; font-size:14px; font-weight:bold;");
+            ui->lblLedBleueArduino->setText("🔵 LED Bleue : Allumée");
+            ui->lblLedBleueArduino->setStyleSheet("color:#1565C0; font-size:11px; font-weight:bold;");
+            ui->lblLedRougeArduino->setText("🔴 LED Rouge : Éteinte");
+            ui->lblLedRougeArduino->setStyleSheet("color:#6B8080; font-size:11px;");
+        } else {
+            ui->frameEtatQuaiArduino->setStyleSheet(".QFrame { background-color:#FDECEC; border:1px solid #EF9A9A; border-radius:8px; }");
+            ui->lblEtatQuaiTitre->setText("⏳ Quai libre — Aucun colis");
+            ui->lblEtatQuaiTitre->setStyleSheet("color:#C62828; font-size:14px; font-weight:bold;");
+            ui->lblLedBleueArduino->setText("🔵 LED Bleue : Éteinte");
+            ui->lblLedBleueArduino->setStyleSheet("color:#6B8080; font-size:11px;");
+            ui->lblLedRougeArduino->setText("🔴 LED Rouge : Allumée");
+            ui->lblLedRougeArduino->setStyleSheet("color:#C62828; font-size:11px; font-weight:bold;");
+        }
+
+        if (livraison != m_livraisonEnCours) {
+            m_livraisonEnCours = livraison;
+            const QString fourn = ui->cmbFournisseurArduino->currentText();
+            if (livraison) {
+                ajouterJournalArduino(QString("📦 Arrivée (%1 cm) · %2").arg(QString::number(dist, 'f', 1)).arg(fourn));
+            } else {
+                ajouterJournalArduino("⏳ Quai libéré");
+            }
+        }
+    }
+#endif
+}
+
+void GPetManager::envoyerCommandeArduino(const QByteArray &cmd)
+{
+#ifdef Q_OS_WIN
+    if (!m_handleArduino) {
+        QMessageBox::information(this, "Capteur Arduino", "Connectez d'abord le capteur.");
+        return;
+    }
+    DWORD ecrits = 0;
+    WriteFile(static_cast<HANDLE>(m_handleArduino), cmd.constData(), static_cast<DWORD>(cmd.size()), &ecrits, nullptr);
+#else
+    Q_UNUSED(cmd);
+#endif
+}
+
+void GPetManager::on_btnTestLedBleue_clicked()  { envoyerCommandeArduino("LED:BLUE\n"); }
+void GPetManager::on_btnTestLedRouge_clicked()  { envoyerCommandeArduino("LED:RED\n"); }
+void GPetManager::on_btnModeAutoArduino_clicked() { envoyerCommandeArduino("LED:AUTO\n"); }
+
+void GPetManager::ajouterJournalArduino(const QString &message)
+{
+    QTableWidget *tw = ui->tableJournalArduino;
+    tw->insertRow(0);
+    tw->setItem(0, 0, new QTableWidgetItem(QTime::currentTime().toString("HH:mm:ss")));
+    tw->setItem(0, 1, new QTableWidgetItem(message));
+    if (tw->rowCount() > 30) tw->removeRow(30);
+}
 // =====================================================================
 // === MODULE EMPLOYES =================================================
 // =====================================================================

@@ -16,6 +16,7 @@
 
 #include "produit.h"
 #include "commande.h"
+#include "fournisseur.h"
 #include "rendezvous.h"
 #include "animal.h"              // module Animaux : classe Animal + widgets (ClickableFrame, DonutChart, LineChart, GaugeWidget, InbreedingBar)
 
@@ -172,7 +173,31 @@ private slots:
     void on_cmbTriCommande_currentIndexChanged(int index);                 // métier : tri
 
     // =====================================================================
-    // === MODULE FOURNISSEURS =============================================
+        // === MODULE FOURNISSEURS =============================================
+    void on_txtRechercheFournisseur_textChanged(const QString &texte);
+    void on_cmbFiltreTypeFournisseur_currentIndexChanged(int index);
+    void on_cmbTriFournisseur_currentIndexChanged(int index);
+    void on_btnAjouterFournisseur_clicked();
+    void on_btnEnregistrerFournisseur_clicked();
+    void on_btnAnnulerFournisseur_clicked();
+    void on_btnEvalFournisseur_clicked();
+    void on_spinNoteFournisseur_valueChanged(double val);
+    void on_btnEnregistrerEval_clicked();
+    void on_btnAnnulerEval_clicked();
+    void on_btnLeaderboardFournisseur_clicked();
+    void on_btnFermerLeaderboard_clicked();
+    void on_btnGererTypesFournisseur_clicked();
+    void on_btnAjouterType_clicked();
+    void on_btnFermerTypes_clicked();
+    void on_btnExporterFournisseur_clicked();
+    void on_tableFournisseur_clicked(const QModelIndex &index);
+    void on_btnFermerDetailsFournisseur_clicked();
+    void on_btnArduinoFournisseur_clicked();
+    void on_btnFermerArduinoFournisseur_clicked();
+    void on_btnConnecterArduino_clicked();
+    void on_btnTestLedBleue_clicked();
+    void on_btnTestLedRouge_clicked();
+    void on_btnModeAutoArduino_clicked();
     // =====================================================================
     // 💡 Étudiant(e) responsable du module Fournisseurs écrit ici ses slots
 
@@ -443,7 +468,32 @@ private:
     void supprimerCommande(int id);
 
     // =====================================================================
-    // === MODULE FOURNISSEURS : attributs et méthodes privées =============
+        // === MODULE FOURNISSEURS : attributs et méthodes privées =============
+    Fournisseur Ftmp;
+    QAbstractItemModel *m_modeleFournisseurs = nullptr;
+    int m_idFournisseurEnEdition = -1;
+
+    void configurerPageFournisseurs();
+    void rafraichirFournisseurs();
+    void rafraichirTypesFournisseurs();
+    void fermerTousPanneauxFournisseurs();
+    void ouvrirEditionFournisseur(int id);
+    void supprimerFournisseur(int id);
+    void actionSurLigneFournisseur(int ligne, int action);
+    void afficherDetailsFournisseur(int id);
+    void afficherLeaderboard();
+    void afficherApercuEtoiles(double note);
+    void preparerFormulaireEvaluation(int idFournisseur = -1);
+
+    void *m_handleArduino = nullptr;
+    QTimer *m_timerArduino = nullptr;
+    QByteArray m_bufferArduino;
+    bool m_livraisonEnCours = false;
+    void actualiserPortsArduino();
+    void lireDonneesArduino();
+    void fermerPortArduino();
+    void envoyerCommandeArduino(const QByteArray &cmd);
+    void ajouterJournalArduino(const QString &message);
     // =====================================================================
     // 💡 Module Fournisseurs (ex. objet temporaire de sa classe métier)
 
