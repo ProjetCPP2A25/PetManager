@@ -33,6 +33,7 @@ class QDoubleSpinBox;
 class QTextEdit;
 class QScrollArea;
 class QStackedWidget;
+class EmployesPage;
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class GPetManager; }
@@ -472,7 +473,7 @@ private:
     // =====================================================================
     // === MODULE EMPLOYES : attributs et méthodes privées =================
     // =====================================================================
-    // 💡 Module Employés (ex. objet temporaire de sa classe métier)
+    EmployesPage *m_employesPage = nullptr;
 };
 
 #endif // GPETMANAGER_H
