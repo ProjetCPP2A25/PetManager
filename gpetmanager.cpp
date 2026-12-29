@@ -5243,7 +5243,7 @@ void GPetManager::supprimerFournisseur(int id)
         rafraichirFournisseurs();
         QMessageBox::information(this, "Succès", "Fournisseur supprimé avec succès.");
     } else {
-        QMessageBox::critical(this, "Erreur", "Impossible de supprimer ce fournisseur :\n" + Ftmp.derniereErreur());
+        QMessageBox::critical(this, "Erreur", Ftmp.derniereErreur().contains("ORA-02292") ? QString("Ce fournisseur a des commandes, il ne peut pas \u00eatre supprim\u00e9.") : QString("Impossible de supprimer ce fournisseur :\n" + Ftmp.derniereErreur()));
     }
 }
 
