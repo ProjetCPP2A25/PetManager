@@ -1,5 +1,5 @@
 # Projet Pet Manager - modules Stock + Animaux + Commandes + Rendez-vous (qmake)
-QT += core gui sql network serialport
+QT += core gui sql network serialport charts printsupport
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
 CONFIG += c++17
@@ -16,7 +16,11 @@ SOURCES += \
     main.cpp \
     gpetmanager.cpp \
     produit.cpp \
-    animal.cpp
+    animal.cpp \
+    employe.cpp \
+    employedao.cpp \
+    pointagedao.cpp \
+    employespage.cpp
 
 HEADERS += \
     arduino.h \
@@ -26,13 +30,19 @@ HEADERS += \
     connexion.h \
     gpetmanager.h \
     produit.h \
-    animal.h
+    animal.h \
+    employe.h \
+    employedao.h \
+    pointagedao.h \
+    employespage.h
 
 FORMS += \
-    gpetmanager.ui
+    gpetmanager.ui \
+    employespage.ui
 
 RESOURCES += \
-    ressources.qrc
+    ressources.qrc \
+    employes.qrc
 
 DISTFILES += \
     sql/base_commune_petmanager.sql \
@@ -42,4 +52,5 @@ DISTFILES += \
     sql/donnees_rdv_commande.sql \
     sql/donnees_employes.sql \
     sql/ajout_responsable_stock.sql \
-    sql/supprimer_tables_obsoletes.sql
+    sql/supprimer_tables_obsoletes.sql \
+    sql/creer_table_pointage.sql
